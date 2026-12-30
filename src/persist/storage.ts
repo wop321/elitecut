@@ -1,3 +1,4 @@
+import type { OwnFont } from '../engine/fonts';
 import { masks, packMask, unpackMask, type MaskTrack } from '../engine/masks';
 import type { Project } from '../model/types';
 
@@ -34,6 +35,13 @@ async function run<T>(
 
 export const saveProject = (p: Project) => run('readwrite', (s) => s.put(p, KEY));
 export const loadProject = () => run<Project | undefined>('readonly', (s) => s.get(KEY));
+
+// Fonts stand beside the project, and are kept when it is replaced.
+const FONT = 'font:';
+export const saveFont = (font: OwnFont) => run('readwrite', (s) => s.put(font, FONT + font.id));
+export const deleteFont = (id: string) => run('readwrite', (s) => s.delete(FONT + id));
+export const loadFonts = () =>
+  run<OwnFont[]>('readonly', (s) => s.getAll(IDBKeyRange.bound(FONT, `${FONT}\uffff`)));
 
 // Media is copied to the browser's private file system so projects survive a reload.
 const folder = async (name: string) =>

@@ -45,8 +45,11 @@ const FIRST_STRONG = /[\p{L}]/u;
 export const fontOf = (weight: number, italic: boolean | undefined, px: number, family: string) =>
   `${italic ? 'italic ' : ''}${weight} ${px}px ${family}`;
 
-const layouts = new WeakMap<TextStyle, Map<string, Layout>>();
+let layouts = new WeakMap<TextStyle, Map<string, Layout>>();
 let ids = 0;
+
+/** For when a font was added or removed: letters may have other sizes now. */
+export const forgetLayouts = () => void (layouts = new WeakMap());
 
 /** Places each letter. `shown` can differ from the content while a counter runs. */
 export function layoutText(style: TextStyle, height: number, scale: number, shown = style.content): Layout {

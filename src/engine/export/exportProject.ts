@@ -1,6 +1,8 @@
 import { projectDuration } from '../../model/ops';
 import type { Project, Us } from '../../model/types';
 import { audioSegments, mixAudio } from '../audio';
+import { fontCss } from '../fonts';
+import { ownFonts } from '../../state/fonts';
 import { masks } from '../masks';
 import { cancelNative } from './native';
 import type { MediaPool } from '../mediaPool';
@@ -99,11 +101,14 @@ export function exportProject(pool: MediaPool, project: Project, options: Export
       options.audio !== false && audioSegments(project).length
         ? Math.ceil(((range.end - range.start) / 1e6) * sampleRate)
         : 0;
+    const texts = project.tracks.flatMap((t) => t.clips.flatMap((c) => c.text ?? []));
+    const families = new Set(texts.flatMap((t) => [t.font, ...(t.spans ?? []).map((s) => s.font)]));
     send({
       type: 'start',
       project,
       files,
       masks: [...masks].filter(([id]) => project.tracks.some((t) => t.clips.some((c) => c.mask?.id === id))),
+      fonts: ownFonts.getState().fonts.filter((f) => families.has(fontCss(f.family))),
       ...exportSize(project, options.resolution),
       audioFrames,
       range,
