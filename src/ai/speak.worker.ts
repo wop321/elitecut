@@ -1,7 +1,5 @@
-import { InferenceSession, Tensor, env } from 'onnxruntime-web/wasm';
-import moduleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { loadModel, sumProgress } from './download';
+import { openModel } from './model';
 import { createPronouncer } from './pronounce';
 import { createSpeller } from './spelling';
 
@@ -30,9 +28,6 @@ const END_TOKEN = 10;
 const GAP = 0.15;
 const PARAGRAPH_GAP = 0.45;
 
-env.wasm.wasmPaths = { wasm: wasmUrl, mjs: moduleUrl };
-env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency >> 1)) : 1;
-
 /** Reads a .npz file: an uncompressed zip with one array for each voice. */
 function readVoices(file: Uint8Array<ArrayBuffer>) {
   const view = new DataView(file.buffer);
@@ -56,7 +51,7 @@ async function load() {
   const part = sumProgress((value) => post({ type: 'progress', stage: 'download', value }));
   const json = async (url: string) => JSON.parse(new TextDecoder().decode(await loadModel(url, part())));
   const [model, voices, vocab, names, speller, gold, silver] = await Promise.all([
-    loadModel(`${MODEL}kitten_tts_2_nano_en.onnx`, part()),
+    openModel(`${MODEL}kitten_tts_2_nano_en.onnx`, part),
     loadModel(`${MODEL}voices_en.npz`, part()),
     json(`${MODEL}vocab.json`),
     json(`${MODEL}g2p/cmu_misaki_us.json`),
@@ -65,7 +60,7 @@ async function load() {
     json(`${WORDS}us_silver.json`),
   ]);
   return {
-    session: await InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }),
+    session: await model(),
     voices: readVoices(voices),
     vocab: vocab as Record<string, number>,
     pronounce: createPronouncer({ gold, silver, names, guess: createSpeller(speller) }),
@@ -95,12 +90,12 @@ async function speak({ text, voice, speed }: SpeakRequest) {
     // Each voice has one style for every text length.
     const row = Math.min(ids.length - 1, styles.length / STYLE - 1);
     const result = await session.run({
-      input_ids: new Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]),
-      style: new Tensor('float32', styles.slice(row * STYLE, (row + 1) * STYLE), [1, STYLE]),
-      speed: new Tensor('float32', Float32Array.of(speed), [1]),
+      input_ids: { type: 'int64', data: BigInt64Array.from(ids, BigInt), dims: [1, ids.length] },
+      style: { type: 'float32', data: styles.slice(row * STYLE, (row + 1) * STYLE), dims: [1, STYLE] },
+      speed: { type: 'float32', data: Float32Array.of(speed), dims: [1] },
     });
-    const wave = result[session.outputNames[0]].data as Float32Array;
-    const lengths = Array.from(result[session.outputNames[1]].data as BigInt64Array, Number);
+    const wave = result.waveform.data as Float32Array;
+    const lengths = Array.from(result.durations.data as BigInt64Array, Number);
     // The first and last symbols are silence, which the gaps replace.
     const step = Math.max(1, Math.round(wave.length / lengths.reduce((a, b) => a + b, 0)));
     const lead = i ? Math.max(0, lengths[0] - 1) * step : 0;

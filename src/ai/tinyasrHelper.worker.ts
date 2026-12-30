@@ -1,4 +1,4 @@
-import { STEP, runShare, type HelperStart } from './tinyasrPool';
+import { STEP, runShare, type HelperStart } from './tinyasrSteps';
 
 /** Shares TinyASR's heavy steps with the thread that runs it. */
 self.onmessage = ({ data }: MessageEvent<HelperStart>) => {
