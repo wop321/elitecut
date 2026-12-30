@@ -1,6 +1,6 @@
-import { PAGES, openPage, toggleFullscreen } from '../app/actions';
+import { PAGES, openPage, toggleFullscreen, togglePanel } from '../app/actions';
 import { projectDuration } from '../model/ops';
-import { editor, useEditor, type Page } from '../state/store';
+import { editor, useEditor, type EditorState, type Page } from '../state/store';
 import { Icon, Logo, type IconName } from './Icon';
 
 interface TabProps {
@@ -19,19 +19,50 @@ function Tab({ icon, label, on, disabled, onClick }: TabProps) {
       aria-pressed={on}
       aria-label={label}
       title={label}
-      className={`flex h-full items-center gap-2 px-3 hover:text-bright disabled:opacity-40 ${on ? 'bg-raised text-bright' : ''}`}
+      className={`flex h-full items-center gap-2.5 px-3 hover:text-bright disabled:opacity-40 ${on ? 'text-bright' : 'text-dim'}`}
     >
-      <span className={on ? 'text-mark' : ''}>
-        <Icon name={icon} size={18} />
-      </span>
-      <span className="hidden min-[1100px]:inline">{label}</span>
+      <Icon name={icon} size={20} />
+      <span className="hidden whitespace-nowrap min-[1100px]:inline">{label}</span>
     </button>
   );
 }
 
-/** Pages with the library panel on the left, and with the inspector or mixer on the right. */
-export const BROWSER_PAGES: Page[] = ['cut', 'edit', 'fusion', 'fairlight'];
-export const SIDE_PAGES: Page[] = ['cut', 'edit'];
+type Toggle = [icon: IconName, label: string, panel: { browser: EditorState['browser'] } | { side: EditorState['side'] } | string];
+
+const POOL: Toggle = ['pool', 'Media Pool', { browser: 'media' }];
+const EFFECTS: Toggle = ['effects', 'Effects', { browser: 'effects' }];
+const INDEX: Toggle = ['list', 'Index', { browser: 'index' }];
+const MIXER: Toggle = ['mixer', 'Mixer', { side: 'mixer' }];
+const METADATA: Toggle = ['tag', 'Metadata', { side: 'metadata' }];
+const INSPECTOR: Toggle = ['sliders', 'Inspector', { side: 'inspector' }];
+
+/** The panels each page can show, left and right of the project name. */
+const PANELS: Record<Page, [left: Toggle[], right: Toggle[]]> = {
+  media: [[['storage', 'Media Storage', 'media.storage']], [['audio', 'Audio', 'media.audio'], ['tag', 'Metadata', 'media.metadata']]],
+  photo: [[POOL, ['gallery', 'Photo Album', 'photo.album']], [INSPECTOR]],
+  cut: [[POOL, ['transitions', 'Transitions', { browser: 'transitions' }], ['titles', 'Titles', { browser: 'titles' }], EFFECTS], [MIXER, INSPECTOR]],
+  edit: [[POOL, EFFECTS, INDEX], [MIXER, METADATA, INSPECTOR]],
+  fusion: [[POOL, EFFECTS, ['clips', 'Clips', 'fusion.clips'], ['node', 'Nodes', 'fusion.nodes']], [INSPECTOR]],
+  color: [[['picture', 'Gallery', 'color.gallery'], ['clips', 'Clips', 'color.clips']], [['node', 'Nodes', 'color.nodes']]],
+  fairlight: [[POOL, INDEX], [MIXER, ['meters', 'Meters', 'fairlight.meters'], INSPECTOR]],
+  deliver: [[['sliders', 'Render Settings', 'deliver.settings'], ['clips', 'Clips', 'deliver.clips']], [['queue', 'Render Queue', 'deliver.queue']]],
+};
+
+function PanelTab({ toggle: [icon, label, panel] }: { toggle: Toggle }) {
+  const on = useEditor((s) => {
+    if (typeof panel === 'string') return !s.hidden.includes(panel);
+    if ('side' in panel) return s.side === panel.side;
+    // On this page, Effects also holds titles and transitions.
+    const all = s.page === 'edit' && panel.browser === 'effects' && (s.browser === 'titles' || s.browser === 'transitions');
+    return all || s.browser === panel.browser;
+  });
+  const flip = () => {
+    if (typeof panel === 'string') togglePanel(panel);
+    else if ('browser' in panel) editor().set({ browser: on ? null : panel.browser });
+    else editor().set({ side: on ? null : panel.side });
+  };
+  return <Tab icon={icon} label={label} on={on} onClick={flip} />;
+}
 
 const PAGE_ICONS: Record<Page, IconName> = {
   media: 'media',
@@ -44,36 +75,28 @@ const PAGE_ICONS: Record<Page, IconName> = {
   deliver: 'deliver',
 };
 
+const RUN = 'flex h-full py-px divide-x divide-black';
+
 export function PanelBar() {
-  const browser = useEditor((s) => s.browser);
-  const side = useEditor((s) => s.side);
   const saved = useEditor((s) => s.saved);
   const page = useEditor((s) => s.page);
   const name = useEditor((s) => s.project.name ?? 'New Project');
   const empty = useEditor((s) => projectDuration(s.project) === 0);
   const { set, commit } = editor();
-  const left = (value: typeof browser) => () => set({ browser: browser === value ? null : value });
-  const right = (value: typeof side) => () => set({ side: side === value ? null : value });
+  const [left, right] = PANELS[page];
 
   return (
-    <header className="grid h-8 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-y border-line bg-base">
-      <div className="flex h-full divide-x divide-line">
-        {BROWSER_PAGES.includes(page) && (
-          <>
-        <Tab icon="pool" label="Media Pool" on={browser === 'media'} onClick={left('media')} />
-        <Tab icon="transitions" label="Transitions" on={browser === 'transitions'} onClick={left('transitions')} />
-        <Tab icon="titles" label="Titles" on={browser === 'titles'} onClick={left('titles')} />
-        <Tab icon="effects" label="Effects" on={browser === 'effects'} onClick={left('effects')} />
-          </>
-        )}
+    <header className="grid h-9 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-line bg-chrome">
+      <div className={`${RUN} pl-1.5`}>
+        {left.map((t) => <PanelTab key={t[1]} toggle={t} />)}
       </div>
-      <div className="flex items-center gap-2 px-3">
+      <div className="relative flex items-center px-3">
         <input
           key={name}
           aria-label="Project name"
           defaultValue={name}
           maxLength={60}
-          className="field-sizing-content max-w-64 rounded-sm bg-transparent px-1 text-right text-[13px] font-semibold text-bright"
+          className="field-sizing-content max-w-64 rounded-sm bg-transparent px-1 text-center text-[14.5px] font-semibold text-bright"
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
@@ -83,17 +106,14 @@ export function PanelBar() {
             else if (value !== name) commit((p) => ({ ...p, name: value }));
           }}
         />
-        <span className="w-14 text-dim">{saved ? 'Saved' : 'Edited'}</span>
+        {!saved && <span className="absolute left-full border-l border-raised pl-2.5 text-dim">Edited</span>}
       </div>
-      <div className="flex h-full justify-end divide-x divide-line">
-        <Tab icon="export" label="Quick Export" disabled={empty} onClick={() => set({ dialog: 'export' })} />
-        <Tab icon="fullscreen" label="Full Screen" onClick={toggleFullscreen} />
-        {SIDE_PAGES.includes(page) && (
-          <>
-        <Tab icon="mixer" label="Mixer" on={side === 'mixer'} onClick={right('mixer')} />
-        <Tab icon="inspector" label="Inspector" on={side === 'inspector'} onClick={right('inspector')} />
-          </>
+      <div className={`${RUN} justify-end pr-1`}>
+        {page !== 'media' && page !== 'fusion' && (
+          <Tab icon="export" label="Quick Export" disabled={empty} onClick={() => set({ dialog: 'export' })} />
         )}
+        {page === 'cut' && <Tab icon="fullscreen" label="Full Screen" onClick={toggleFullscreen} />}
+        {right.map((t) => <PanelTab key={t[1]} toggle={t} />)}
       </div>
     </header>
   );
@@ -101,11 +121,10 @@ export function PanelBar() {
 
 export function PageBar() {
   const current = useEditor((s) => s.page);
-  const settings = useEditor((s) => s.project.settings);
   return (
-    <footer className="grid h-11 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-line bg-base">
-      <span className="flex items-center gap-2 pl-3 text-[13px] font-semibold text-bright">
-        <Logo size={24} />
+    <footer className="grid h-8.25 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-line bg-chrome">
+      <span className="flex items-center gap-2 pl-5.5 text-[13px] font-semibold text-bright">
+        <Logo size={20} />
         EliteCut
       </span>
       <nav aria-label="Pages" className="flex h-full">
@@ -115,24 +134,19 @@ export function PageBar() {
             <button
               key={page}
               title={`${name} (Shift+${i + 1})`}
+              aria-label={name}
               aria-current={on ? 'page' : undefined}
               onClick={() => openPage(page)}
-              className={`flex h-full w-19 flex-col items-center justify-center gap-0.5 border-t-2 text-[11px] leading-none ${
-                on ? 'border-mark bg-panel text-bright' : 'border-transparent hover:text-bright'
+              className={`grid h-full w-[clamp(44px,6.5vw,100px)] place-items-center border-b-2 pt-0.5 ${
+                on ? 'border-mark bg-black text-bright' : 'border-transparent text-dim hover:text-bright'
               }`}
             >
-              <span className={on ? 'text-mark' : ''}>
-                <Icon name={PAGE_ICONS[page]} size={19} />
-              </span>
-              {name}
+              <Icon name={PAGE_ICONS[page]} size={20} tinted={on} />
             </button>
           );
         })}
       </nav>
-      <div className="flex items-center justify-end gap-2 pr-2">
-        <span className="hidden truncate text-[11px] text-dim tabular-nums min-[1000px]:inline">
-          {settings.width}×{settings.height}, {settings.fps} fps
-        </span>
+      <div className="flex items-center justify-end pr-4.5">
         <button className="tool" title="Project settings" aria-label="Project settings" onClick={() => editor().set({ dialog: 'settings' })}>
           <Icon name="settings" size={18} />
         </button>

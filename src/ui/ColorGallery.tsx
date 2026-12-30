@@ -134,7 +134,7 @@ export function SaveGrade({ grade, disabled, onSaved }: { grade: Grade; disabled
 
 export function SavedGrades({ grade, edit, picture, effects }: GalleryProps) {
   const saved = useGrades((s) => s.saved);
-  if (!saved.length) return <p className="px-3 py-3 text-[11px]">No saved grades</p>;
+  if (!saved.length) return <p className="nothing">No grades saved</p>;
   return (
     <ul className={GRID}>
       {saved.map((g) => (
@@ -188,7 +188,7 @@ export function Gallery(props: GalleryProps & { disabled?: boolean }) {
           <SaveGrade grade={props.grade} disabled={props.disabled} onSaved={() => setTab('Saved')} />
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {!props.disabled && (tab === 'Looks' ? <Looks {...props} /> : <SavedGrades {...props} />)}
       </div>
     </aside>

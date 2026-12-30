@@ -3,7 +3,7 @@ import { setTransition, toggleKeyframe } from '../app/actions';
 import { player } from '../engine/player';
 import { clipDuration, clipEnd, clipTransform, findAsset, findClip, setTransform, updateClips } from '../model/ops';
 import { EFFECTS } from '../model/look';
-import type { Asset, Clip, Effect, Project, TextStyle, Transform, TransitionType } from '../model/types';
+import { BLEND_MODES, type Asset, type BlendMode, type Clip, type Effect, type Project, type Transform, type TransitionType } from '../model/types';
 import { useMaskSession } from '../state/maskSession';
 import { editor, useEditor } from '../state/store';
 import { NumberBox, Reset, Row, Section, Slider, useGesture } from './fields';
@@ -11,72 +11,7 @@ import { timecode } from './format';
 import { Icon, type IconName } from './Icon';
 import { TransitionArt } from './LibraryArt';
 import { MaskControls } from './SmartMask';
-
-const FONTS = [
-  ['Segoe UI, system-ui, sans-serif', 'Sans'],
-  ['Georgia, serif', 'Serif'],
-  ['Impact, "Arial Narrow Bold", sans-serif', 'Impact'],
-  ['Consolas, monospace', 'Mono'],
-  ['"Comic Sans MS", cursive', 'Comic'],
-];
-
-function TextSection({ clip }: { clip: Clip }) {
-  const { begin, end, apply } = useGesture();
-  const text = clip.text!;
-  const edit = (patch: Partial<TextStyle>) => (p: Project) =>
-    updateClips(p, [clip.id], (c) => ({ ...c, text: { ...c.text!, ...patch } }));
-  return (
-    <Section title="Text">
-      <textarea
-        aria-label="Text content"
-        className="field mx-2.5 mb-1 h-auto resize-y py-1"
-        rows={3}
-        value={text.content}
-        onFocus={begin}
-        onBlur={end}
-        onChange={(e) => apply(edit({ content: e.target.value }))}
-      />
-      <Row label="Font">
-        <select className="field" value={text.font} onChange={(e) => apply(edit({ font: e.target.value }))}>
-          {FONTS.map(([value, name]) => (
-            <option key={name} value={value}>{name}</option>
-          ))}
-        </select>
-      </Row>
-      <Slider label="Size" value={text.size * 100} min={2} max={40} step={0.1} digits={1} reset={10} onEdit={(v) => edit({ size: v / 100 })} />
-      <Row label="Weight">
-        <select className="field" value={text.weight} onChange={(e) => apply(edit({ weight: +e.target.value }))}>
-          <option value={400}>Regular</option>
-          <option value={700}>Bold</option>
-        </select>
-      </Row>
-      <Row label="Align">
-        <select className="field" value={text.align} onChange={(e) => apply(edit({ align: e.target.value as TextStyle['align'] }))}>
-          <option value="left">Left</option>
-          <option value="center">Center</option>
-          <option value="right">Right</option>
-        </select>
-      </Row>
-      <Row label="Color">
-        <input type="color" aria-label="Text color" className="field w-full px-1" value={text.color} onFocus={begin} onBlur={end} onChange={(e) => apply(edit({ color: e.target.value }))} />
-      </Row>
-      <Row label="Backdrop">
-        <span className="flex h-5.5 items-center gap-2">
-          <button
-            role="switch"
-            aria-checked={text.background !== null}
-            aria-label="Backdrop"
-            className="switch"
-            onClick={() => apply(edit({ background: text.background === null ? '#000000' : null }))}
-          />
-          {text.background !== null && (
-            <input type="color" aria-label="Backdrop color" className="field min-w-0 flex-1 px-1" value={text.background} onFocus={begin} onBlur={end} onChange={(e) => apply(edit({ background: e.target.value }))} />
-          )}
-        </span>
-      </Row>
-    </Section>
-  );
-}
+import { TextPanel } from './TextPanel';
 
 /** Settings of one effect on a clip. */
 export function EffectControls({ clip, effect }: { clip: Clip; effect: Effect }) {
@@ -147,10 +82,13 @@ export function EffectControls({ clip, effect }: { clip: Clip; effect: Effect })
 type Edit = (p: Project) => Project;
 type EditClip = (fn: (c: Clip) => Clip) => Edit;
 
+const PAIR = 'grid grid-cols-[10px_minmax(0,56px)_minmax(16px,1fr)_10px_minmax(0,56px)] items-center gap-1.5';
+
 function VideoTab({ clip, edit }: { clip: Clip; edit: EditClip }) {
   const { width, height } = useEditor((s) => s.project.settings);
   const playhead = useEditor((s) => s.playhead);
-  const { x, y, scale, opacity } = clipTransform(clip, playhead);
+  const { x, y, scale, scaleY = scale, rotation = 0, opacity } = clipTransform(clip, playhead);
+  const linked = clip.transform.scaleY === undefined && !clip.keyframes?.some((k) => k.transform.scaleY !== undefined);
   const now = clip.inPoint + playhead - clip.start;
   const inside = now >= clip.inPoint && now < clip.outPoint;
   const keys = clip.keyframes ?? [];
@@ -164,9 +102,29 @@ function VideoTab({ clip, edit }: { clip: Clip; edit: EditClip }) {
     </button>
   );
   const keyLabel = onKey ? 'Remove keyframe' : 'Add keyframe';
+  /** Linking makes the height follow the width at every keyframe. */
+  const link = () =>
+    editor().commit(
+      edit((c) => {
+        const change = (q: Transform): Transform => ({ ...q, scaleY: linked ? q.scale : undefined });
+        return { ...c, transform: change(c.transform), keyframes: c.keyframes?.map((k) => ({ ...k, transform: change(k.transform) })) };
+      }),
+    );
+  const unzoomed = { scale: 1, scaleY: linked ? undefined : 1 };
+  const flipped = !!clip.flipX || !!clip.flipY;
+  const flip = (key: 'flipX' | 'flipY', label: string, path: string) => (
+    <button
+      className={`field grid w-8 place-items-center ${clip[key] ? '!bg-raised !text-bright' : ''}`}
+      aria-pressed={!!clip[key]}
+      aria-label={label}
+      title={label}
+      onClick={() => editor().commit(edit((c) => ({ ...c, [key]: !c[key] })))}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d={path} /></svg>
+    </button>
+  );
   return (
     <>
-      {clip.text && <TextSection clip={clip} />}
       <Section
         title="Transform"
         actions={
@@ -185,26 +143,70 @@ function VideoTab({ clip, edit }: { clip: Clip; edit: EditClip }) {
             {jump('Next keyframe', 'stepForward', after)}
             <Reset
               label="transform"
-              disabled={x === 0 && y === 0 && scale === 1}
-              onClick={() => editor().commit(transform({ x: 0, y: 0, scale: 1 }))}
+              disabled={x === 0 && y === 0 && scale === 1 && scaleY === 1 && !rotation && !flipped}
+              onClick={() =>
+                editor().commit((p) =>
+                  edit((c) => ({ ...c, flipX: undefined, flipY: undefined }))(transform({ x: 0, y: 0, rotation: 0, ...unzoomed })(p)),
+                )
+              }
             />
           </span>
         }
       >
-        <Slider label="Zoom" value={scale} min={0.05} max={4} step={0.01} digits={3} reset={1} onEdit={(v) => transform({ scale: v })} />
+        <Row label="Zoom" end={<Reset label="zoom" disabled={scale === 1 && scaleY === 1} onClick={() => editor().commit(transform(unzoomed))} />}>
+          <span className={PAIR}>
+            X
+            <NumberBox label="Zoom X" className="w-full" value={scale} min={0.05} max={4} step={0.01} digits={3} onEdit={(v) => transform({ scale: v })} />
+            <button
+              className={`mini justify-self-center ${linked ? '!text-bright' : 'opacity-60'}`}
+              title={linked ? 'Width and height are linked' : 'Link height to width'}
+              aria-label="Link width and height"
+              aria-pressed={linked}
+              onClick={link}
+            >
+              <Icon name="link" size={14} />
+            </button>
+            Y
+            <NumberBox label="Zoom Y" className="w-full" value={scaleY} min={0.05} max={4} step={0.01} digits={3} onEdit={(v) => transform(linked ? { scale: v } : { scaleY: v })} />
+          </span>
+        </Row>
         <Row
           label="Position"
           end={<Reset label="position" disabled={x === 0 && y === 0} onClick={() => editor().commit(transform({ x: 0, y: 0 }))} />}
         >
-          <span className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5">
+          <span className={PAIR}>
             X
             <NumberBox label="Position X in pixels" className="w-full" value={x * width} min={-width} max={width} digits={1} onEdit={(v) => transform({ x: v / width })} />
+            <span />
             Y
             <NumberBox label="Position Y in pixels" className="w-full" value={y * height} min={-height} max={height} digits={1} onEdit={(v) => transform({ y: v / height })} />
           </span>
         </Row>
+        <Slider label="Rotation Angle" value={rotation} min={-360} max={360} step={0.1} digits={1} reset={0} onEdit={(v) => transform({ rotation: v })} />
+        <Row label="Flip" end={<Reset label="flip" disabled={!flipped} onClick={() => editor().commit(edit((c) => ({ ...c, flipX: undefined, flipY: undefined })))} />}>
+          <span className="flex gap-1.5">
+            {flip('flipX', 'Flip across', 'M7 2v12L1 14zM9 2v12l6 0zM7.600 1h.8v14h-.8z')}
+            {flip('flipY', 'Flip down', 'M2 7h12L14 1zM2 9h12l0 6zM1 7.600v.8h14v-.8z')}
+          </span>
+        </Row>
       </Section>
       <Section title="Composite">
+        <Row
+          label="Composite Mode"
+          end={<Reset label="composite mode" disabled={(clip.blend ?? 'normal') === 'normal'} onClick={() => editor().commit(edit((c) => ({ ...c, blend: undefined })))} />}
+        >
+          <select
+            className="field"
+            aria-label="Composite Mode"
+            value={clip.blend ?? 'normal'}
+            onChange={(e) => {
+              const mode = e.target.value as BlendMode;
+              editor().commit(edit((c) => ({ ...c, blend: mode === 'normal' ? undefined : mode })));
+            }}
+          >
+            {BLEND_MODES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </Row>
         <Slider label="Opacity" value={opacity * 100} min={0} max={100} digits={1} reset={100} onEdit={(v) => transform({ opacity: v / 100 })} />
       </Section>
     </>
@@ -360,7 +362,7 @@ function ClipInspector({ clip, visual, tab, onTab }: { clip: Clip; visual: boole
   return (
     <>
       <h2 className="panel-title"><span className="truncate" title={name}>{name}</span></h2>
-      <div role="tablist" aria-label="Clip settings" className="grid shrink-0 grid-cols-5 border-b border-line bg-base">
+      <div role="tablist" aria-label="Clip settings" className="grid shrink-0 grid-cols-5 border-b border-line bg-panel px-2.5">
         {TABS.map(([id, label, icon]) => {
           const on = current === id;
           return (
@@ -370,18 +372,19 @@ function ClipInspector({ clip, visual, tab, onTab }: { clip: Clip; visual: boole
               aria-selected={on}
               disabled={!applies[id]}
               onClick={() => onTab(id)}
-              className={`flex h-10 min-w-0 flex-col items-center justify-center gap-0.5 border-b-2 text-[11px] leading-none tracking-tight disabled:opacity-35 ${
-                on ? 'border-mark bg-panel text-bright' : 'border-transparent enabled:hover:text-bright'
+              className={`flex h-12.75 min-w-0 flex-col items-center justify-center gap-1.5 border-b-2 text-[11px] leading-none disabled:opacity-35 ${
+                on ? 'border-mark text-bright' : 'border-transparent text-dim enabled:hover:text-bright'
               }`}
             >
-              <span className={on ? 'text-mark' : ''}><Icon name={icon} size={17} /></span>
+              <Icon name={icon} size={20} />
               {id === 'video' && clip.text ? 'Title' : label}
             </button>
           );
         })}
       </div>
       <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-        {current === 'video' && <VideoTab clip={clip} edit={edit} />}
+        {current === 'video' &&
+          (clip.text ? <TextPanel clip={clip} settings={<VideoTab clip={clip} edit={edit} />} /> : <VideoTab clip={clip} edit={edit} />)}
         {current === 'audio' && <AudioTab clip={clip} edit={edit} />}
         {current === 'effects' && <EffectsTab clip={clip} />}
         {current === 'transition' && <TransitionTab clip={clip} edit={edit} />}
@@ -404,7 +407,7 @@ export function Inspector() {
       ) : (
         <>
           <h2 className="panel-title">Inspector</h2>
-          <p className="p-3 text-dim">{selection.length ? `${selection.length} clips selected` : 'No clip selected'}</p>
+          <p className="nothing">{selection.length ? `${selection.length} clips selected` : 'Nothing to inspect'}</p>
         </>
       )}
     </aside>

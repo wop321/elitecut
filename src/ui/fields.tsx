@@ -166,11 +166,11 @@ export function Section({ title, children, enabled, onToggle, actions }: Section
   const [open, setOpen] = useState(true);
   return (
     <section className="border-b border-line">
-      <div className="flex h-7 items-center gap-2 px-2.5">
+      <div className="flex h-7.5 items-center gap-2.5 px-3.5">
         {onToggle && (
           <button role="switch" aria-checked={enabled} aria-label={`${title} on`} className="switch" onClick={onToggle} />
         )}
-        <button aria-expanded={open} className="flex-1 truncate text-left font-semibold text-bright" onClick={() => setOpen(!open)}>
+        <button aria-expanded={open} className="flex-1 truncate text-left text-bright" onClick={() => setOpen(!open)}>
           {title}
         </button>
         {actions}
@@ -183,7 +183,7 @@ export function Section({ title, children, enabled, onToggle, actions }: Section
 /** Right-aligned label, then the control. */
 export function Row({ label, children, end }: { label: string; children: ReactNode; end?: ReactNode }) {
   return (
-    <div className="grid min-h-6 grid-cols-[minmax(64px,34%)_minmax(0,1fr)_auto] items-center gap-2 pr-1.5 pl-2">
+    <div className="grid min-h-6 grid-cols-[minmax(64px,31%)_minmax(0,1fr)_auto] items-center gap-2.5 pr-3 pl-2">
       <span className="truncate text-right text-ink">{label}</span>
       {children}
       {end ?? <span className="w-5" />}

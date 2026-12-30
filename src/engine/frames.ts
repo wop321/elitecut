@@ -15,6 +15,8 @@ export interface Frame {
   time?: Us;
   sample?: VideoSample;
   bitmap?: ImageBitmap;
+  /** Number of the exporter's video stream that has the picture, in the desktop app. */
+  stream?: number;
 }
 
 const sampleFrame = (assetId: string, sample: VideoSample): Frame => ({

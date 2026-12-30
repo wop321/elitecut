@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Compositor } from '../engine/compositor';
+import { CanvasCompositor } from '../engine/compositor';
 import { imageFrame } from '../engine/frames';
 import { player } from '../engine/player';
 import { isNeutral, neutralGrade } from '../model/look';
 import type { Asset, Clip, Grade } from '../model/types';
 import { editor, useEditor } from '../state/store';
+import { Browser } from '../ui/Browser';
 import { GradeActions, GradedBadge } from '../ui/ColorGallery';
 import { Shot, useAssetPicture } from '../ui/ColorThumbs';
 import { GradePanel, type OnPicture } from '../ui/ColorTools';
@@ -23,18 +24,18 @@ const onPhoto: OnPicture = (fn) => {
   return () => void readers.delete(fn);
 };
 
-const SAVE = 'h-5.5 rounded-xs border border-line bg-raised px-2.5 text-[11px] hover:text-bright';
+const SAVE = 'btn';
 
 function Photo({ asset, compare, tools }: { asset: Asset; compare: boolean; tools: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
-  const [compositor, setCompositor] = useState<Compositor | null>(null);
+  const [compositor, setCompositor] = useState<CanvasCompositor | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const canvas = document.createElement('canvas');
     canvas.className = 'absolute inset-0 h-full w-full object-contain';
     host.current!.append(canvas);
-    const c = new Compositor(canvas);
+    const c = new CanvasCompositor(canvas);
     setCompositor(c);
     return () => {
       redraw = () => {};
@@ -89,20 +90,20 @@ function Photo({ asset, compare, tools }: { asset: Asset; compare: boolean; tool
 
   return (
     <>
-      <div className="panel-title pr-1.5">
-        <h2 className="truncate">{asset.name}</h2>
-        <span className="shrink-0 text-[11px] text-dim tabular-nums">{asset.width} x {asset.height}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {tools}
-          <button className={SAVE} onClick={() => save('image/png')}>Save PNG</button>
-          <button className={SAVE} onClick={() => save('image/jpeg')}>Save JPEG</button>
-        </span>
+      <div className="panel-title">
+        <h2 className="flex-1 truncate text-center">{asset.name}</h2>
+        <span className="shrink-0 text-[11px] text-dim tabular-nums">{asset.width} × {asset.height}</span>
       </div>
-      <div className="flex min-h-0 flex-1 bg-[#141416] p-3">
+      <div className="flex min-h-0 flex-1 bg-well p-3">
         <div ref={host} className="relative min-w-0 flex-1">
           {failed && <p className="absolute inset-0 z-10 grid place-items-center text-alert">This photo cannot be opened.</p>}
           {compare && !failed && <span className="absolute top-0 left-0 z-10 bg-black/75 px-1.5 text-[11px] text-bright">Original</span>}
         </div>
+      </div>
+      <div className="flex h-10.75 shrink-0 items-center justify-end gap-2 border-t border-line bg-base px-3">
+        <span className="mr-auto">{tools}</span>
+        <button className={SAVE} onClick={() => save('image/png')}>Save PNG</button>
+        <button className={SAVE} onClick={() => save('image/jpeg')}>Save JPEG</button>
       </div>
     </>
   );
@@ -111,14 +112,14 @@ function Photo({ asset, compare, tools }: { asset: Asset; compare: boolean; tool
 function AlbumItem({ asset, current }: { asset: Asset; current: boolean }) {
   const picture = useAssetPicture(asset);
   return (
-    <li className="w-28 shrink-0">
+    <li className="w-25.5 shrink-0">
       <button
         aria-pressed={current}
         title={asset.name}
         onClick={() => editor().set({ activeAsset: asset.id })}
-        className={`block w-full outline-1 ${current ? 'bg-raised text-bright outline-mark' : 'bg-base outline-black hover:text-bright'}`}
+        className={`block w-full ${current ? 'text-bright' : 'text-dim hover:text-bright'}`}
       >
-        <span className="relative block">
+        <span className={`relative block overflow-hidden rounded-[3px] border-2 ${current ? 'border-mark' : 'border-transparent'}`}>
           <Shot picture={picture} grade={asset.grade} />
           {!isNeutral(asset.grade) && <GradedBadge />}
         </span>
@@ -131,6 +132,9 @@ function AlbumItem({ asset, current }: { asset: Asset; current: boolean }) {
 export function PhotoPage() {
   const assets = useEditor((s) => s.project.assets);
   const active = useEditor((s) => s.activeAsset);
+  const browser = useEditor((s) => s.browser);
+  const side = useEditor((s) => s.side);
+  const album = useEditor((s) => !s.hidden.includes('photo.album'));
   const [compare, setCompare] = useState(false);
   const photos = assets.filter((a) => a.kind === 'image');
   const photo = photos.find((a) => a.id === active) ?? photos[0];
@@ -144,49 +148,59 @@ export function PhotoPage() {
     ),
   });
 
+  const inspector = side === 'inspector';
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_clamp(280px,22vw,380px)] grid-rows-[minmax(0,1fr)] gap-px bg-line">
-      <section aria-label="Photo" className="flex min-h-0 min-w-0 flex-col bg-base">
-        {photo ? (
-          <Photo
-            asset={photo}
-            compare={compare}
-            tools={
-              <button
-                aria-pressed={compare}
-                onClick={() => setCompare(!compare)}
-                className={compare ? 'h-5.5 rounded-xs bg-mark px-2.5 text-[11px] text-[#17171a]' : SAVE}
-              >
-                Show original
-              </button>
-            }
-          />
-        ) : (
-          <>
-            <h2 className="panel-title">Photos</h2>
-            <div className="grid flex-1 place-content-center justify-items-center gap-3 bg-[#141416]">
-              <span>No photos in this project</span>
-              <button className={SAVE} onClick={pickFiles}>Import photos</button>
+    <div className="flex h-full min-h-0 flex-col gap-px bg-line">
+      <div
+        className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-px"
+        style={{ gridTemplateColumns: [browser && '28.4%', 'minmax(0,1fr)', inspector && 'minmax(280px,27.3%)'].filter(Boolean).join(' ') }}
+      >
+        {browser && <Browser />}
+        <section aria-label="Photo" className="flex min-h-0 min-w-0 flex-col bg-base">
+          {photo ? (
+            <Photo
+              asset={photo}
+              compare={compare}
+              tools={
+                <button aria-pressed={compare} onClick={() => setCompare(!compare)} className={`btn ${compare ? 'border-mark! text-bright' : ''}`}>
+                  Show original
+                </button>
+              }
+            />
+          ) : (
+            <>
+              <h2 className="panel-title" />
+              <div className="flex-1 bg-well" />
+              <div className="h-10.75 border-t border-line" />
+            </>
+          )}
+        </section>
+        {inspector && (
+          <aside aria-label="Adjustments" className="flex min-h-0 min-w-0 flex-col bg-panel">
+            <div className="panel-title pr-1.5">
+              <h2>Inspector</h2>
+              <GradeActions grade={grade} edit={edit} disabled={!photo} />
             </div>
-          </>
+            {photo ? (
+              <div className="min-h-0 flex-1 overflow-y-auto"><GradePanel grade={grade} edit={edit} picture={picture} source={onPhoto} /></div>
+            ) : (
+              <p className="nothing">Nothing to inspect</p>
+            )}
+          </aside>
         )}
-        {photos.length > 0 && (
-          <ul aria-label="Album" className="flex shrink-0 gap-1.5 overflow-x-auto border-t border-line bg-panel px-2 py-1.5">
-            {photos.map((a) => (
-              <AlbumItem key={a.id} asset={a} current={a.id === photo?.id} />
-            ))}
-          </ul>
-        )}
-      </section>
-      <aside aria-label="Adjustments" className="flex min-h-0 flex-col bg-panel">
-        <div className="panel-title pr-1.5">
-          <h2>Adjustments</h2>
-          <GradeActions grade={grade} edit={edit} disabled={!photo} />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {photo && <GradePanel grade={grade} edit={edit} picture={picture} source={onPhoto} />}
-        </div>
-      </aside>
+      </div>
+      {album && (photos.length ? (
+        <ul aria-label="Album" className="flex h-26.5 shrink-0 gap-1.5 overflow-x-auto overflow-y-hidden bg-panel px-2 pt-3">
+          {photos.map((a) => (
+            <AlbumItem key={a.id} asset={a} current={a.id === photo?.id} />
+          ))}
+        </ul>
+      ) : (
+        <button className="grid h-26.5 shrink-0 place-content-center gap-1.5 bg-panel text-[#6d6e74] hover:text-ink" onClick={pickFiles}>
+          <span className="text-[26px] leading-none">Create an Album</span>
+          <span>Import photos to start editing</span>
+        </button>
+      ))}
     </div>
   );
 }

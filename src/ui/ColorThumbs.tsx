@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
-import { Compositor } from '../engine/compositor';
+import { CanvasCompositor } from '../engine/compositor';
 import { imageFrame, type Frame } from '../engine/frames';
 import { player } from '../engine/player';
+import type { TextMoment } from '../engine/text';
 import { clipEnd, findAsset, frameDuration } from '../model/ops';
 import type { Asset, Clip, Effect, Grade, TextStyle } from '../model/types';
 import { useEditor } from '../state/store';
@@ -18,15 +19,18 @@ export interface Picture {
   time: number;
   frame?: Frame;
   text?: TextStyle;
+  /** For text that is shown moving. */
+  moment?: TextMoment;
+  scale?: number;
 }
 
-let shared: Compositor | null | undefined;
+let shared: CanvasCompositor | null | undefined;
 
 /** One small compositor draws every thumbnail, as browsers allow few GPU contexts. */
 function compositor() {
   if (shared === undefined) {
     try {
-      shared = new Compositor(new OffscreenCanvas(SHOT.width, SHOT.height));
+      shared = new CanvasCompositor(new OffscreenCanvas(SHOT.width, SHOT.height));
     } catch (e) {
       console.error('Thumbnails cannot be drawn', e);
       shared = null;
@@ -39,9 +43,10 @@ function compositor() {
 export function paint(ctx: CanvasRenderingContext2D, picture: Picture, effects?: Effect[], grade?: Grade) {
   const c = compositor();
   if (!c) return;
-  const { id, time, text, frame } = picture;
-  const clip: Clip = { id, start: 0, inPoint: 0, outPoint: 1, volume: 1, transform: IDENTITY, text, effects, grade };
-  c.draw([{ layer: { clip, sourceTime: time, transform: IDENTITY, opacity: 1, brightness: 1, wipe: 1 }, frame }]);
+  const { id, time, text, frame, moment, scale = 1 } = picture;
+  const transform = { ...IDENTITY, scale };
+  const clip: Clip = { id, start: 0, inPoint: 0, outPoint: 1, volume: 1, transform, text, effects, grade };
+  c.draw([{ layer: { clip, sourceTime: time, transform, opacity: 1, brightness: 1, wipe: 1, moment }, frame }]);
   ctx.drawImage(c.canvas, 0, 0, ctx.canvas.width, ctx.canvas.height);
 }
 

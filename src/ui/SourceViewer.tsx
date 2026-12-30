@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
 import { player } from '../engine/player';
 import { quantize } from '../model/ops';
@@ -6,12 +6,13 @@ import type { Asset } from '../model/types';
 import { editor, useEditor } from '../state/store';
 import { Tool } from './controls';
 import { timecode } from './format';
+import { ViewerModes } from './Preview';
 
 export const useActiveAsset = () =>
   useEditor((s) => s.project.assets.find((a) => a.id === s.activeAsset));
 
 /** The sound of an audio file, drawn across the viewer. */
-function Waveform({ asset, at }: { asset: Asset; at: number }) {
+export function Waveform({ asset, at }: { asset: Asset; at: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current!;
@@ -51,7 +52,28 @@ function Waveform({ asset, at }: { asset: Asset; at: number }) {
   );
 }
 
-function Clip({ asset }: { asset: Asset }) {
+type SourceKind = 'media' | 'cut' | 'edit';
+
+/** The same bars as the timeline viewer, so switching between them moves nothing. */
+function SourceHead({ kind, children }: { kind: SourceKind; children: ReactNode }) {
+  const row = 'flex shrink-0 items-center gap-1 border-b border-line px-2 text-bright [&_.tool]:h-5.5 [&_.tool]:min-w-6';
+  if (kind === 'edit') {
+    return (
+      <>
+        <div className={`${row} h-6`}><ViewerModes /></div>
+        <div className={`${row} h-7.5`}>{children}</div>
+      </>
+    );
+  }
+  return (
+    <div className={`${row} ${kind === 'cut' ? 'h-7.5' : 'h-6'}`}>
+      <ViewerModes />
+      {children}
+    </div>
+  );
+}
+
+function Clip({ asset, kind }: { asset: Asset; kind: SourceKind }) {
   const media = useRef<HTMLVideoElement>(null);
   const [url, setUrl] = useState<string>();
   const [time, setTime] = useState(0);
@@ -98,11 +120,12 @@ function Clip({ asset }: { asset: Asset }) {
 
   return (
     <>
-      <h2 className="panel-title">
-        <span className="min-w-0 flex-1 truncate" title={asset.name}>{asset.name}</span>
-        {!still && <span className="tabular-nums">{timecode(time, fps)}</span>}
-      </h2>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-[#141416]">
+      <SourceHead kind={kind}>
+        <span className="tabular-nums">{!still && timecode(range ? range.out - range.in : length, fps)}</span>
+        <h2 className="min-w-0 flex-1 truncate text-center" title={asset.name}>{asset.name}</h2>
+        <span className="tabular-nums">{!still && timecode(time, fps)}</span>
+      </SourceHead>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-well">
         {missing ? (
           <p className="text-alert">File missing. Import it again to relink it.</p>
         ) : failed ? (
@@ -131,7 +154,7 @@ function Clip({ asset }: { asset: Asset }) {
       {!still && (
         <>
           <div className="relative mx-3 h-4 shrink-0 has-focus-visible:outline-1 has-focus-visible:outline-[#6ea8ff]">
-            <div className="absolute inset-x-0 top-[7px] h-0.5 bg-[#0c0c0e]" />
+            <div className="absolute inset-x-0 top-[7px] h-0.5 bg-[#4a4b50]" />
             {range && (
               <div
                 className="absolute top-[3px] h-2.5 border-x-2 border-mark bg-mark/35"
@@ -150,7 +173,7 @@ function Clip({ asset }: { asset: Asset }) {
               onChange={(e) => seek(e.target.valueAsNumber)}
             />
           </div>
-          <div className="@container grid h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-t border-line px-2">
+          <div className="@container grid h-8.5 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2">
             <div className="flex items-center">
               <Tool icon="markIn" label="Set clip in point" size={18} onClick={() => mark('in')} />
               <Tool icon="markOut" label="Set clip out point" size={18} onClick={() => mark('out')} />
@@ -183,16 +206,16 @@ function Clip({ asset }: { asset: Asset }) {
 }
 
 /** Plays media from the pool and picks the part to use. */
-export function SourceViewer() {
+export function SourceViewer({ kind = 'media' }: { kind?: SourceKind }) {
   const asset = useActiveAsset();
   return (
     <section aria-label="Source viewer" className="flex min-h-0 min-w-0 flex-col bg-base">
       {asset ? (
-        <Clip key={asset.id} asset={asset} />
+        <Clip key={asset.id} asset={asset} kind={kind} />
       ) : (
         <>
-          <h2 className="panel-title">Source</h2>
-          <p className="grid flex-1 place-items-center bg-[#141416] p-4 text-center text-dim">Select media in the pool to view it</p>
+          <SourceHead kind={kind}><h2 className="flex-1 text-center">Source</h2></SourceHead>
+          <p className="grid flex-1 place-items-center bg-well p-4 text-center text-dim">Select media in the pool to view it</p>
         </>
       )}
     </section>

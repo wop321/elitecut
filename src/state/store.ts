@@ -21,9 +21,13 @@ export interface EditorState {
   notice: string | null;
   dialog: 'export' | 'transcribe' | 'speak' | 'settings' | 'shortcuts' | null;
   /** Panel in the top left. */
-  browser: 'media' | 'transitions' | 'titles' | 'effects' | null;
+  browser: 'media' | 'transitions' | 'titles' | 'effects' | 'index' | null;
   /** Panel in the top right. */
-  side: 'inspector' | 'mixer' | null;
+  side: 'inspector' | 'mixer' | 'metadata' | null;
+  /** Panels a page can do without, by name, that were turned off. */
+  hidden: string[];
+  /** What the viewer shows on pages with one viewer. */
+  viewer: 'timeline' | 'source';
   /** Media selected in the pool. */
   activeAsset: string | null;
   /** In and out points set in the source viewer. */
@@ -78,6 +82,8 @@ export const useEditor = create<EditorState>()((set) => ({
   dialog: null,
   browser: 'media',
   side: null,
+  hidden: ['fusion.clips'],
+  viewer: 'timeline',
   activeAsset: null,
   sourceRange: null,
   loop: false,

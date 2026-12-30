@@ -8,7 +8,7 @@ import { clock, timecode } from './format';
 type Status =
   | { step: 'ready' }
   | { step: 'running'; frame: number; total: number; elapsed: number }
-  | { step: 'done'; url: string; size: number; frames: number; elapsed: number }
+  | { step: 'done'; url?: string; name: string; size: number; frames: number; elapsed: number }
   | { step: 'failed'; message: string };
 
 const PRESETS = [
@@ -45,7 +45,8 @@ export function ExportDialog() {
     let frames = 0;
     setStatus({ step: 'running', frame: 0, total: 1, elapsed: 0 });
     try {
-      const blob = await exportProject(player.pool, project, {
+      const saved = await exportProject(player.pool, project, {
+        filename,
         resolution,
         signal: controller.signal,
         onProgress: (frame, total) => {
@@ -54,9 +55,7 @@ export function ExportDialog() {
         },
       });
       const took = elapsed();
-      const href = URL.createObjectURL(blob);
-      setStatus({ step: 'done', url: href, size: blob.size, frames, elapsed: took });
-      Object.assign(document.createElement('a'), { href, download: filename }).click();
+      setStatus({ step: 'done', ...saved, frames, elapsed: took });
     } catch (e) {
       if (controller.signal.aborted) setStatus({ step: 'ready' });
       else {
@@ -88,7 +87,7 @@ export function ExportDialog() {
               {PRESETS.map(([value, name]) => (
                 <label
                   key={value}
-                  className={`relative grid h-6 place-items-center focus-within:outline-1 focus-within:outline-bright ${resolution === value ? 'bg-mark font-semibold text-black' : 'bg-raised hover:text-bright'}`}
+                  className={`relative grid h-6 place-items-center focus-within:outline-1 focus-within:outline-bright ${resolution === value ? 'bg-chrome text-bright' : 'bg-raised hover:text-bright'}`}
                 >
                   <input type="radio" name="resolution" className="absolute inset-0 cursor-pointer opacity-0" checked={resolution === value} onChange={() => setResolution(value)} />
                   {name}
@@ -137,7 +136,7 @@ export function ExportDialog() {
         ) : (
           <button className="btn" onClick={() => dialog.current!.close()}>Close</button>
         )}
-        {status.step === 'done' && (
+        {status.step === 'done' && status.url && (
           <a className="btn" href={status.url} download={filename}>Download again</a>
         )}
         {(status.step === 'ready' || status.step === 'failed') && (

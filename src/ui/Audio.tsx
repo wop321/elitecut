@@ -20,7 +20,7 @@ export function Meters({ transport = true }: { transport?: boolean }) {
         <Scale marks={METER_MARKS} taper={meterTaper} className="w-5" />
         <LevelMeter className="flex-1" />
       </div>
-      {transport && <div className="h-9 w-full shrink-0 border-t border-line" />}
+      {transport && <div className="h-10.75 w-full shrink-0 border-t border-line" />}
     </section>
   );
 }

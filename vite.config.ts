@@ -13,6 +13,8 @@ export default defineConfig({
   server: { port: 5173, strictPort: true, headers },
   preview: { headers },
   worker: { format: 'es' },
+  // Tells the page that it is being built for the desktop app.
+  envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   // Only a worker imports this, so Vite would find it late and reload the page.
   optimizeDeps: { include: ['onnxruntime-web/wasm'] },
 });

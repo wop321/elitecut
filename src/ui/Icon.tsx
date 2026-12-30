@@ -38,6 +38,7 @@ const icons = {
   stepForward: { s: 'M9 4.8l7.2 7.2-7.2 7.2' },
   prevEdit: { f: 'M2.4 4.8h2.4v14.4h-2.4zM13.2 4.8v14.4l-7.2-7.2zM21.6 4.8v14.4l-7.2-7.2z' },
   nextEdit: { f: 'M19.2 4.8h2.4v14.4h-2.4zM10.8 4.8v14.4l7.2-7.2zM2.4 4.8v14.4l7.2-7.2z' },
+  reverse: { f: 'M18 3.6v16.8L3.6 12z' },
   play: { f: 'M6 3.6v16.8l14.4-8.4z' },
   pause: { f: 'M6 3.6h4.8v16.8h-4.8zM13.2 3.6h4.8v16.8h-4.8z' },
   stop: { f: 'M4.8 4.8h14.4v14.4h-14.4z' },
@@ -76,6 +77,11 @@ const icons = {
   picture: { s: 'M4.2 4.2h15.6a1.2 1.2 0 0 1 1.2 1.2v13.2a1.2 1.2 0 0 1-1.2 1.2h-15.6a1.2 1.2 0 0 1-1.2-1.2v-13.2a1.2 1.2 0 0 1 1.2-1.2z', f: 'M4.8 18l4.8-6.6 3.6 4.2 2.4-2.4 3.6 4.8zM14.4 7.2h2.4v2.4h-2.4z' },
   gallery: { s: 'M4.2 4.2h15.6a1.2 1.2 0 0 1 1.2 1.2v7.2a1.2 1.2 0 0 1-1.2 1.2h-15.6a1.2 1.2 0 0 1-1.2-1.2v-7.2a1.2 1.2 0 0 1 1.2-1.2z', f: 'M9.6 16.8h4.8v3.6h-4.8z', t: 'M2.4 16.8h4.8v3.6h-4.8zM16.8 16.8h4.8v3.6h-4.8z' },
   diamond: { f: 'M12 7.2l4.8 4.8-4.8 4.8-4.8-4.8z' },
+  sidebar: { s: 'M4.2 4.2h15.6a1.2 1.2 0 0 1 1.2 1.2v13.2a1.2 1.2 0 0 1-1.2 1.2h-15.6a1.2 1.2 0 0 1-1.2-1.2v-13.2a1.2 1.2 0 0 1 1.2-1.2z', f: 'M3.6 4.8h6v14.4h-6z' },
+  storage: { s: 'M5.4 4.2h13.2l2.4 9v5.4a1.2 1.2 0 0 1-1.2 1.2H4.2a1.2 1.2 0 0 1-1.2-1.2V13.2zM3 13.2h18', f: 'M15.6 15.6h2.4v2.4h-2.4z' },
+  folder: { s: 'M3 18.6V5.4h6l2.4 2.4H21v10.8z', t: 'M3.6 9.6h16.8v8.4H3.6z' },
+  fit: { s: 'M3 4.8v14.4M21 4.8v14.4M7.8 12h8.4', f: 'M9.6 8.4v7.2L4.8 12zM14.4 8.4v7.2l4.8-3.6z' },
+  meters: { f: 'M3.6 12h2.4v8.4h-2.4zM8.4 6h2.4v14.4h-2.4zM13.2 9.6h2.4v10.8h-2.4zM18 3.6h2.4v16.8h-2.4z' },
   plus: { s: 'M11.4 3.6v15.6M3.6 11.4h15.6' },
   more: { f: 'M3.6 10.8h2.4v2.4h-2.4zM10.8 10.8h2.4v2.4h-2.4zM18 10.8h2.4v2.4h-2.4z' },
   node: { s: 'M7.8 6.6h8.4a1.2 1.2 0 0 1 1.2 1.2v8.4a1.2 1.2 0 0 1-1.2 1.2h-8.4a1.2 1.2 0 0 1-1.2-1.2v-8.4a1.2 1.2 0 0 1 1.2-1.2z', f: 'M2.4 9.6h3.6v4.8h-3.6zM18 9.6h3.6v4.8h-3.6z' },
@@ -109,7 +115,7 @@ export type IconName = keyof typeof icons;
 
 const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' } as const;
 
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 20, tinted }: { name: IconName; size?: number; tinted?: boolean }) {
   const icon: Layers = icons[name];
   // 18px trims the empty margin instead of scaling, so it is as sharp as 20px.
   const viewBox = size === 18 ? '1.2 1.2 21.6 21.6' : '0 0 24 24';
@@ -118,7 +124,7 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       {icon.t && <path d={icon.t} fill="currentColor" opacity=".45" />}
       {icon.d && <path d={icon.d} {...line} opacity=".45" />}
       {icon.s && <path d={icon.s} {...line} />}
-      {icon.f && <path d={icon.f} fill="currentColor" />}
+      {icon.f && <path d={icon.f} fill={tinted ? 'var(--color-mark)' : 'currentColor'} />}
     </svg>
   );
 }

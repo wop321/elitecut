@@ -1,5 +1,6 @@
 import { STILL_DURATION, addTrack, defaultText, defaultTransform, newId } from './ops';
-import type { Clip, Project, Us } from './types';
+import { defaultMotion } from './text';
+import { SECOND, type Clip, type Project, type Us } from './types';
 
 export interface CaptionWord {
   text: string;
@@ -13,6 +14,8 @@ export interface Caption {
   text: string;
   start: Us;
   end: Us;
+  /** When each word is said, in seconds from the start. */
+  words?: number[];
 }
 
 const NAME = 'Captions';
@@ -65,7 +68,15 @@ export function groupWords(words: CaptionWord[], line: number): Caption[] {
     const start = group[0].start;
     const next = groups[i + 1]?.[0].start ?? Infinity;
     const end = Math.max(group.at(-1)!.end, start + MIN_LENGTH);
-    return { text: wrap(group, line), start, end: Math.max(start + 1, Math.min(end, next)) };
+    const text = wrap(group, line);
+    const words = group.map((w) => (w.start - start) / SECOND);
+    return {
+      text,
+      start,
+      end: Math.max(start + 1, Math.min(end, next)),
+      // Only when the written words are the spoken ones.
+      ...(text.split(/\s+/).length === words.length && { words }),
+    };
   });
 }
 
@@ -82,7 +93,7 @@ export function setCaptions(p: Project, captions: Caption[]): Project {
     outPoint: c.end - c.start || STILL_DURATION,
     volume: 1,
     transform: { ...defaultTransform(), y: 0.38 },
-    text: { ...defaultText(), content: c.text, size: SIZE, weight: 400 },
+    text: { ...defaultText(), content: c.text, size: SIZE, weight: 400, ...(c.words && { motion: { ...defaultMotion(), in: false, out: false, sync: c.words, synced: true } }) },
   }));
   const has = p.tracks.some((t) => t.kind === 'text' && t.name === NAME);
   const project = has ? p : addTrack(p, 'text');

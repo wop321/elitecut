@@ -1,21 +1,6 @@
-/** Slots of the shared control block. */
-export const STEP = { round: 0, count: 1, next: 2, finished: 3, task: 4, context: 5 };
-
-export interface HelperStart {
-  module: WebAssembly.Module;
-  memory: WebAssembly.Memory;
-  control: SharedArrayBuffer;
-  stackTop: number;
-  tls: number;
-}
-
-/** Takes parts of the current step until none are left. */
-export function runShare(state: Int32Array, wasm: any) {
-  const count = Atomics.load(state, STEP.count);
-  const task = Atomics.load(state, STEP.task);
-  const context = Atomics.load(state, STEP.context);
-  for (let i; (i = Atomics.add(state, STEP.next, 1)) < count; ) wasm.tinyasr_web_task(task, context, i);
-}
+// Built in, as the desktop app's window cannot load files for a worker inside a worker.
+import Helper from './tinyasrHelper.worker.ts?worker&inline';
+import { STEP, runShare, type HelperStart } from './tinyasrSteps';
 
 const STACK = 1 << 20;
 const now = () => performance.now() / 1000;
@@ -55,7 +40,7 @@ export async function startTinyAsr(baseUrl: string) {
   wasm = (await WebAssembly.instantiate(module, { env: { memory, now, parallel_for } })).exports;
   const helpers = await Promise.all(
     Array.from({ length: threads - 1 }, async () => {
-      const helper = new Worker(new URL('./tinyasrHelper.worker.ts', import.meta.url), { type: 'module' });
+      const helper = new Helper();
       const start: HelperStart = {
         module,
         memory,

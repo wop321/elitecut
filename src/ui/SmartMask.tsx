@@ -19,7 +19,7 @@ function Choice<T extends string | number>({ label, options, value, onChange }: 
           role="radio"
           aria-checked={value === id}
           onClick={() => onChange(id)}
-          className={`min-w-0 flex-1 truncate px-1 ${value === id ? 'bg-mark font-semibold text-black' : 'bg-raised hover:text-bright'}`}
+          className={`min-w-0 flex-1 truncate px-1 ${value === id ? 'bg-chrome text-bright' : 'bg-raised hover:text-bright'}`}
         >
           {name}
         </button>
@@ -135,6 +135,8 @@ export function MaskOverlay() {
         top: `${(0.5 + y - size.height / 2) * 100}%`,
         width: `${size.width * 100}%`,
         height: `${size.height * 100}%`,
+        rotate: `${-size.rotation}deg`,
+        scale: `${found.clip.flipX ? -1 : 1} ${found.clip.flipY ? -1 : 1}`,
       });
     };
     place();
@@ -162,9 +164,14 @@ export function MaskOverlay() {
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.button !== 0) return;
-        const r = area.current!.getBoundingClientRect();
-        const x = (e.clientX - r.left) / r.width;
-        const y = (e.clientY - r.top) / r.height;
+        const box = area.current!;
+        const r = box.getBoundingClientRect();
+        // Back to the clip as recorded: not turned, not flipped.
+        const [dx, dy] = [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2];
+        const back = (-parseFloat(box.style.rotate || '0') * Math.PI) / 180;
+        const [sx, sy = sx] = (box.style.scale || '1').split(' ').map(Number);
+        const x = 0.5 + ((dx * Math.cos(back) - dy * Math.sin(back)) / box.offsetWidth) * sx;
+        const y = 0.5 + ((dx * Math.sin(back) + dy * Math.cos(back)) / box.offsetHeight) * sy;
         if (x >= 0 && x <= 1 && y >= 0 && y <= 1) addMaskPoint({ x, y, add: !e.altKey });
       }}
     >

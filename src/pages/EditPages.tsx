@@ -1,36 +1,48 @@
-import { useEditor } from '../state/store';
+import { useEffect } from 'react';
+import { editor, useEditor } from '../state/store';
 import { Meters, Mixer } from '../ui/Audio';
 import { Browser } from '../ui/Browser';
+import { Split } from '../ui/controls';
 import { Inspector } from '../ui/Inspector';
+import { Metadata } from '../ui/Metadata';
 import { Preview } from '../ui/Preview';
 import { SourceViewer } from '../ui/SourceViewer';
 import { Timeline } from '../ui/Timeline';
 
-const ROWS = 'grid h-full min-h-0 grid-cols-[minmax(0,1fr)]';
-
-/** Cut and Edit share their panels. Edit adds a source viewer and a free playhead. */
+/** Cut and Edit share their panels. Edit has a free playhead and larger tracks. */
 function EditorPage({ edit }: { edit: boolean }) {
   const browser = useEditor((s) => s.browser);
   const side = useEditor((s) => s.side);
+  const source = useEditor((s) => s.viewer === 'source');
   const columns = [
-    browser && (edit ? 'minmax(0,30fr)' : 'minmax(0,41fr)'),
-    edit && 'minmax(0,35fr)',
-    edit ? 'minmax(0,42fr)' : 'minmax(0,55fr)',
-    side && (side === 'mixer' ? '304px' : 'clamp(272px,21vw,340px)'),
-    'auto',
+    browser && (edit ? 'minmax(0,29fr)' : 'minmax(0,41fr)'),
+    edit ? 'minmax(0,44fr)' : 'minmax(0,55fr)',
+    side && (side === 'mixer' ? 'fit-content(40vw)' : 'minmax(272px,27.3%)'),
+    !edit && 'auto',
   ].filter(Boolean);
+
+  // Moving through the timeline brings the timeline back into the viewer.
+  useEffect(
+    () =>
+      useEditor.subscribe((s, before) => {
+        if (s.viewer === 'source' && (s.playhead !== before.playhead || (s.playing && !before.playing))) {
+          editor().set({ viewer: 'timeline' });
+        }
+      }),
+    [],
+  );
   return (
-    <div className={`${ROWS} ${edit ? 'grid-rows-[minmax(0,51fr)_minmax(0,49fr)]' : 'grid-rows-[minmax(0,45fr)_minmax(0,55fr)]'}`}>
-      <div className="grid min-h-0 gap-px bg-line" style={{ gridTemplateColumns: columns.join(' ') }}>
+    <Split key={edit ? 'edit' : 'cut'} name={edit ? 'edit' : 'cut'} start={edit ? 64 : 50}>
+      <div className="grid min-h-0 grid-rows-[minmax(0,1fr)] gap-px bg-line" style={{ gridTemplateColumns: columns.join(' ') }}>
         {browser && <Browser />}
-        {edit && <SourceViewer />}
-        <Preview />
+        {source ? <SourceViewer kind={edit ? 'edit' : 'cut'} /> : <Preview kind={edit ? 'edit' : 'cut'} />}
         {side === 'inspector' && <Inspector />}
+        {side === 'metadata' && <Metadata />}
         {side === 'mixer' && <Mixer />}
-        <Meters />
+        {!edit && <Meters />}
       </div>
-      <Timeline key={edit ? 'free' : 'fixed'} mode={edit ? 'free' : 'fixed'} />
-    </div>
+      <Timeline mode={edit ? 'free' : 'fixed'} />
+    </Split>
   );
 }
 

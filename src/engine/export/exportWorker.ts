@@ -14,11 +14,12 @@ import {
   canEncodeVideo,
 } from 'mediabunny';
 import { frameTime } from '../../model/ops';
-import { Compositor, type DrawItem } from '../compositor';
+import { CanvasCompositor, type DrawItem } from '../compositor';
 import { FrameStream, imageFrame } from '../frames';
 import { masks } from '../masks';
 import { MediaPool } from '../mediaPool';
 import { layersAt } from '../renderGraph';
+import { canRenderNatively, renderNative } from './native';
 import type { ExportRequest, FromWorker, ToWorker } from './protocol';
 import { copiedFrames, planSegments, writeSmart, type Segment } from './smart';
 
@@ -54,7 +55,7 @@ async function render(
   const copied = segments ? copiedFrames(segments) : 0;
 
   const canvas = new OffscreenCanvas(width, height);
-  const compositor = new Compositor(canvas);
+  const compositor = new CanvasCompositor(canvas);
   const target = new BufferTarget();
   const output = new Output({
     format: format === 'vp9' ? new WebMOutputFormat() : new Mp4OutputFormat({ fastStart: 'in-memory' }),
@@ -195,6 +196,7 @@ async function start(req: ExportRequest) {
     quality: QUALITY[req.quality],
     hardwareAcceleration: 'prefer-hardware',
   });
+  const native = req.native && (await canRenderNatively(format));
   const attempts: [Acceleration, Segment[] | null][] = [];
   if (req.smart && format === 'avc') {
     const total = frameCount(req);
@@ -209,9 +211,24 @@ async function start(req: ExportRequest) {
       console.warn('Could not plan a smart export', e);
       return [];
     });
-    // Below this, the extra key frames cost more than copying saves.
-    if (copiedFrames(segments) > total * 0.1) {
+    // Below this, the extra key frames cost more than copying saves, or the Rust exporter is faster.
+    if (copiedFrames(segments) > total * (native ? 0.6 : 0.1)) {
       attempts.push([hardware ? 'prefer-hardware' : 'prefer-software', segments]);
+    }
+  }
+  if (native && !attempts.length) {
+    const total = frameCount(req);
+    try {
+      const saved = await renderNative(req, pool, {
+        total,
+        requestAudio,
+        onStart: (job) => post({ type: 'native', job }),
+        onFrame: (frame) => post({ type: 'progress', frame, total, copied: 0 }),
+      });
+      post({ type: 'saved', ...saved });
+      return;
+    } catch (e) {
+      console.warn('The Rust exporter could not do this one, using the built-in one', e);
     }
   }
   if (hardware) attempts.push(['prefer-hardware', null]);

@@ -16,6 +16,10 @@ export interface ExportRequest {
   quality: ExportQuality;
   /** Copy unedited H.264 footage instead of encoding it again. */
   smart: boolean;
+  /** Use the desktop app's Rust exporter where possible. */
+  native: boolean;
+  /** Name to save under, where the app saves the file itself. */
+  filename: string;
   /** Total audio sample frames, or 0 for a silent timeline. */
   audioFrames: number;
 }
@@ -32,5 +36,7 @@ export type ToWorker = ExportRequest | AudioReply;
 export type FromWorker =
   | { type: 'need-audio'; startFrame: number; frames: number }
   | { type: 'progress'; frame: number; total: number; copied: number }
+  | { type: 'native'; job: string }
   | { type: 'done'; buffer: ArrayBuffer; mimeType: string }
+  | { type: 'saved'; name: string; size: number }
   | { type: 'error'; message: string };

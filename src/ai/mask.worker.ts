@@ -1,11 +1,9 @@
 import { CanvasSink } from 'mediabunny';
-import { InferenceSession, Tensor, env } from 'onnxruntime-web/wasm';
-import moduleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { MASK_SIZE, boundsOfMask } from '../engine/masks';
 import { MediaPool } from '../engine/mediaPool';
 import type { Us } from '../model/types';
-import { loadModel, sumProgress } from './download';
+import { sumProgress } from './download';
+import { Forgotten, openModel, type Model, type Tensors } from './model';
 import { depthOf, tidy } from './tidy';
 
 export interface MaskPoint {
@@ -47,13 +45,8 @@ const STEP: Us = 166_667;
 /** Frames held at once while tracking backwards, since video only decodes forwards. */
 const BATCH = 6;
 
-// Its helper threads load this file again, so it must not be bundled into this one.
-env.wasm.wasmPaths = { wasm: wasmUrl, mjs: moduleUrl };
-env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, navigator.hardwareConcurrency >> 1)) : 1;
-
-type Tensors = Record<string, Tensor>;
-let encoder: InferenceSession;
-let decoder: InferenceSession;
+let encoder: Model;
+let decoder: Model;
 let sink: CanvasSink | null = null;
 let still: ImageBitmap | null = null;
 
@@ -82,18 +75,38 @@ async function* pictures(times: Us[]): AsyncGenerator<Picture> {
   }
 }
 
-const MEAN = [0.485, 0.456, 0.406];
-const SPREAD = [0.229, 0.224, 0.225];
+/** A frame, and what the model saw in it. */
+interface Frame {
+  picture: Picture;
+  features: Tensors;
+}
 
-async function encode({ pixels }: Picture): Promise<Tensors> {
-  const count = SIZE * SIZE;
-  const input = new Float32Array(count * 3);
-  for (let c = 0; c < 3; c++) {
-    const scale = 1 / 255 / SPREAD[c];
-    const shift = MEAN[c] / SPREAD[c];
-    for (let i = 0, k = c * count; i < count; i++) input[k + i] = pixels[i * 4 + c] * scale - shift;
+const LOOK = 'image_embeddings.2';
+const encode = ({ pixels }: Picture) =>
+  encoder.run({ pixel_values: { type: 'picture', data: pixels, dims: [1, 3, SIZE, SIZE] } }, [LOOK]);
+
+/** Reads one frame ahead, so the model works while the last outline is being checked. */
+async function* readAhead(source: AsyncGenerator<Picture>): AsyncGenerator<Frame> {
+  let time: Us | null = null;
+  const read = async (): Promise<Frame | null> => {
+    const { value: picture, done } = await source.next();
+    if (done) return null;
+    // Slow video can give the same frame twice.
+    if (picture.time === time) return read();
+    time = picture.time;
+    return { picture, features: await encode(picture) };
+  };
+  let next = read();
+  try {
+    for (let frame = await next; frame; frame = await next) {
+      next = read();
+      next.catch(() => {});
+      yield frame;
+    }
+  } finally {
+    await next.catch(() => {});
+    await source.return(undefined);
   }
-  return encoder.run({ pixel_values: new Tensor('float32', input, [1, 3, SIZE, SIZE]) });
 }
 
 interface Guess {
@@ -103,13 +116,18 @@ interface Guess {
 }
 
 /** The model's three guesses, smallest first. */
-async function outline(features: Tensors, points: MaskPoint[], box?: number[]) {
-  const result = (await decoder.run({
-    ...features,
-    input_points: new Tensor('float32', points.flatMap((p) => [p.x * SIZE, p.y * SIZE]), [1, 1, points.length, 2]),
-    input_labels: new Tensor('int64', BigInt64Array.from(points, (p) => (p.add ? 1n : 0n)), [1, 1, points.length]),
-    input_boxes: new Tensor('float32', box ? box.map((v) => v * SIZE) : [], [1, box ? 1 : 0, 4]),
-  })) as Tensors;
+async function outline(frame: Frame, points: MaskPoint[], box?: number[]) {
+  const ask = () => decoder.run({
+    ...frame.features,
+    input_points: { type: 'float32', data: Float32Array.from(points.flatMap((p) => [p.x * SIZE, p.y * SIZE])), dims: [1, 1, points.length, 2] },
+    input_labels: { type: 'int64', data: BigInt64Array.from(points, (p) => (p.add ? 1n : 0n)), dims: [1, 1, points.length] },
+    input_boxes: { type: 'float32', data: Float32Array.from(box ?? [], (v) => v * SIZE), dims: [1, box ? 1 : 0, 4] },
+  });
+  const result = await ask().catch(async (e) => {
+    if (!(e instanceof Forgotten)) throw e;
+    frame.features = await encode(frame.picture);
+    return ask();
+  });
   const logits = result.pred_masks.data as Float32Array;
   const scores = result.iou_scores.data as Float32Array;
   const guesses = [0, 1, 2].map((k): Guess => {
@@ -125,7 +143,7 @@ async function outline(features: Tensors, points: MaskPoint[], box?: number[]) {
 
 /** Average look of the subject, to notice when the tracker has moved to something else. */
 function lookOf(features: Tensors, cells: Uint8Array): Float32Array {
-  const map = features['image_embeddings.2'];
+  const map = features[LOOK];
   const [, depth, height, width] = map.dims;
   const data = map.data as Float32Array;
   const sum = new Float32Array(depth);
@@ -235,8 +253,8 @@ function colorsOf({ pixels }: Picture, cells: Uint8Array): Float32Array {
 /** 1 for the same mix of colours, 0 for nothing in common. */
 const sameColors = (a: Float32Array, b: Float32Array) => a.reduce((s, v, i) => s + Math.sqrt(v * b[i]), 0);
 
-let looked: { time: Us; features: Tensors; picture: Picture; guesses: Guess[] } | null = null;
-let seen: { asked: Us; time: Us; features: Tensors; picture: Picture } | null = null;
+let looked: (Frame & { time: Us; guesses: Guess[] }) | null = null;
+let seen: (Frame & { asked: Us; time: Us }) | null = null;
 
 async function look(id: number, time: Us, points: MaskPoint[]) {
   if (seen?.asked !== time) {
@@ -244,7 +262,7 @@ async function look(id: number, time: Us, points: MaskPoint[]) {
     if (!picture) throw new Error('That frame could not be read');
     seen = { asked: time, time: picture.time, picture, features: await encode(picture) };
   }
-  const { guesses } = await outline(seen.features, points);
+  const { guesses } = await outline(seen, points);
   looked = { ...seen, guesses };
   const best = guesses.reduce((b, g, i) => (g.score > guesses[b].score ? i : b), 0);
   post({ type: 'looked', id, outlines: guesses.map((g) => g.cells), best });
@@ -287,11 +305,11 @@ async function track(choice: number, from: Us, to: Us) {
     let lastTime = seed.time;
     let missed = 0;
     let lastSeen = seed.time;
-    for await (const picture of source) {
+    for await (const frame of readAhead(source)) {
+      const { picture } = frame;
       post({ type: 'progress', stage: 'track', value: Math.min(1, ++done / total) });
       if (picture.time === lastTime) continue;
       lastTime = picture.time;
-      const features = await encode(picture);
       const [dx, dy] = velocity;
       const clamp = (v: number) => Math.max(0, Math.min(1, v));
       const move = (add: boolean) => (p: { x: number; y: number }) => ({ x: clamp(p.x + dx), y: clamp(p.y + dy), add });
@@ -302,9 +320,9 @@ async function track(choice: number, from: Us, to: Us) {
       const area = [box[0] + dx - w * pad, box[1] + dy - h * pad, box[2] + dx + w * pad, box[3] + dy + h * pad].map(clamp);
       // Each way of asking fails on different frames, and asking is quick once a frame is read.
       const answers = [
-        await outline(features, inside.slice(0, 1), area),
-        await outline(features, [...inside, ...around], area),
-        await outline(features, [...inside, ...around]),
+        await outline(frame, inside.slice(0, 1), area),
+        await outline(frame, [...inside, ...around], area),
+        await outline(frame, [...inside, ...around]),
       ];
       const present = Math.max(...answers.map((a) => a.present));
       const [cx, cy] = [Math.round(dx * MASK_SIZE), Math.round(dy * MASK_SIZE)];
@@ -312,7 +330,7 @@ async function track(choice: number, from: Us, to: Us) {
         const shades = colorsOf(picture, g.cells);
         const rating = {
           overlap: overlap(g.cells, last, cx, cy),
-          alike: g.area ? alike(lookOf(features, g.cells), reference) : 0,
+          alike: g.area ? alike(lookOf(frame.features, g.cells), reference) : 0,
           // The light can change slowly, so recent colours count as well as the first.
           color: (sameColors(shades, palette) + sameColors(shades, colors)) / 2,
           growth: Math.abs(Math.log((g.area + 1) / size)),
@@ -365,17 +383,7 @@ async function open(file: File, image: boolean) {
     sink = new CanvasSink(video, { width: SIZE, height: SIZE, fit: 'fill', poolSize: 2 });
   }
   const part = sumProgress((value) => post({ type: 'progress', stage: 'download', value }));
-  const session = async (name: string) => {
-    const [model, weights] = await Promise.all([
-      loadModel(`${MODEL}${name}.onnx`, part()),
-      loadModel(`${MODEL}${name}.onnx_data`, part()),
-    ]);
-    return () =>
-      InferenceSession.create(model, {
-        executionProviders: ['wasm'],
-        externalData: [{ path: `${name}.onnx_data`, data: weights }],
-      });
-  };
+  const session = (name: string) => openModel(`${MODEL}${name}.onnx`, part, `${MODEL}${name}.onnx_data`);
   const [a, b] = await Promise.all([session('vision_encoder'), session('prompt_encoder_mask_decoder')]);
   encoder = await a();
   decoder = await b();
