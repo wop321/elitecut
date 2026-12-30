@@ -1,0 +1,302 @@
+import {
+  SECOND,
+  type Asset,
+  type Clip,
+  type Project,
+  type Settings,
+  type TextStyle,
+  type Track,
+  type TrackKind,
+  type Us,
+} from './types';
+
+export const newId = () => crypto.randomUUID();
+
+export const STILL_DURATION = 4 * SECOND;
+
+export const clipDuration = (c: Clip): Us => c.outPoint - c.inPoint;
+export const clipEnd = (c: Clip): Us => c.start + clipDuration(c);
+export const frameDuration = (s: Settings): Us => Math.round(SECOND / s.fps);
+export const frameTime = (index: number, fps: number): Us => Math.round((index * SECOND) / fps);
+export const toFrame = (t: Us, fps: number): number => Math.round((t * fps) / SECOND);
+export const quantize = (t: Us, fps: number): Us => frameTime(toFrame(t, fps), fps);
+
+export function projectDuration(p: Project): Us {
+  let end = 0;
+  for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, clipEnd(c));
+  return end;
+}
+
+export function createTrack(kind: TrackKind, name: string): Track {
+  return { id: newId(), kind, name, muted: false, hidden: false, clips: [] };
+}
+
+export function createProject(): Project {
+  return {
+    settings: { width: 1920, height: 1080, fps: 30, sampleRate: 48000 },
+    assets: [],
+    tracks: [
+      createTrack('text', 'Text 1'),
+      createTrack('video', 'Video 2'),
+      createTrack('video', 'Video 1'),
+      createTrack('audio', 'Audio 1'),
+    ],
+  };
+}
+
+export function findClip(p: Project, id: string): { clip: Clip; track: Track } | null {
+  for (const track of p.tracks) {
+    const clip = track.clips.find((c) => c.id === id);
+    if (clip) return { clip, track };
+  }
+  return null;
+}
+
+export const findAsset = (p: Project, id?: string): Asset | undefined =>
+  id === undefined ? undefined : p.assets.find((a) => a.id === id);
+
+const byStart = (a: Clip, b: Clip) => a.start - b.start;
+
+function mapTracks(p: Project, fn: (t: Track) => Track): Project {
+  return { ...p, tracks: p.tracks.map(fn) };
+}
+
+export function updateClips(p: Project, ids: readonly string[], fn: (c: Clip) => Clip): Project {
+  const set = new Set(ids);
+  return mapTracks(p, (t) =>
+    t.clips.some((c) => set.has(c.id))
+      ? { ...t, clips: t.clips.map((c) => (set.has(c.id) ? fn(c) : c)) }
+      : t,
+  );
+}
+
+export function updateTrack(p: Project, id: string, patch: Partial<Track>): Project {
+  return mapTracks(p, (t) => (t.id === id ? { ...t, ...patch } : t));
+}
+
+/** Adds a track above the existing tracks of its kind. */
+export function addTrack(p: Project, kind: TrackKind): Project {
+  const label = kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : 'Text';
+  const count = p.tracks.filter((t) => t.kind === kind).length;
+  const track = createTrack(kind, `${label} ${count + 1}`);
+  const tracks = [...p.tracks];
+  const at = tracks.findIndex((t) => t.kind === kind);
+  if (kind === 'audio') tracks.push(track);
+  else tracks.splice(at < 0 ? 0 : at, 0, track);
+  return { ...p, tracks };
+}
+
+export function removeTrack(p: Project, id: string): Project {
+  return { ...p, tracks: p.tracks.filter((t) => t.id !== id) };
+}
+
+const overlaps = (aStart: Us, aEnd: Us, bStart: Us, bEnd: Us) => aStart < bEnd && bStart < aEnd;
+
+/**
+ * Places clips on tracks, shifted by `delta`. If that would overlap clips already
+ * there, uses the nearest shift that makes everything fit.
+ */
+function place(p: Project, items: { clip: Clip; trackId: string }[], delta: Us): Project {
+  const fits = (d: Us) =>
+    items.every(({ clip, trackId }) => {
+      const start = clip.start + d;
+      if (start < 0) return false;
+      const end = start + clipDuration(clip);
+      const track = p.tracks.find((t) => t.id === trackId)!;
+      return track.clips.every((c) => !overlaps(start, end, c.start, clipEnd(c)));
+    });
+
+  let best = delta;
+  if (!fits(delta)) {
+    const candidates: Us[] = [];
+    for (const { clip, trackId } of items) {
+      candidates.push(-clip.start);
+      for (const c of p.tracks.find((t) => t.id === trackId)!.clips) {
+        candidates.push(clipEnd(c) - clip.start, c.start - clipEnd(clip));
+      }
+    }
+    candidates.sort((a, b) => Math.abs(a - delta) - Math.abs(b - delta));
+    // The spot after the last obstacle always fits, so this always finds one.
+    best = candidates.find(fits)!;
+  }
+
+  return mapTracks(p, (t) => {
+    const added = items.filter((i) => i.trackId === t.id);
+    if (!added.length) return t;
+    const clips = [...t.clips, ...added.map((i) => ({ ...i.clip, start: i.clip.start + best }))];
+    return { ...t, clips: clips.sort(byStart) };
+  });
+}
+
+export function deleteClips(p: Project, ids: readonly string[]): Project {
+  const set = new Set(ids);
+  return mapTracks(p, (t) =>
+    t.clips.some((c) => set.has(c.id)) ? { ...t, clips: t.clips.filter((c) => !set.has(c.id)) } : t,
+  );
+}
+
+/** Deletes clips and closes the gaps they leave on their own tracks. */
+export function rippleDelete(p: Project, ids: readonly string[]): Project {
+  const set = new Set(ids);
+  return mapTracks(p, (t) => {
+    let shift = 0;
+    const clips: Clip[] = [];
+    for (const c of t.clips) {
+      if (set.has(c.id)) shift += clipDuration(c);
+      else clips.push(shift ? { ...c, start: c.start - shift } : c);
+    }
+    return shift ? { ...t, clips } : t;
+  });
+}
+
+export function removeAsset(p: Project, assetId: string): Project {
+  return {
+    ...mapTracks(p, (t) => ({ ...t, clips: t.clips.filter((c) => c.assetId !== assetId) })),
+    assets: p.assets.filter((a) => a.id !== assetId),
+  };
+}
+
+/**
+ * Moves clips together. `trackId` retargets a single clip and is ignored when
+ * the track is of another kind.
+ */
+export function moveClips(p: Project, ids: readonly string[], delta: Us, trackId?: string): Project {
+  const items = ids.flatMap((id) => {
+    const found = findClip(p, id);
+    return found ? [{ clip: found.clip, trackId: found.track.id, kind: found.track.kind }] : [];
+  });
+  if (!items.length) return p;
+  const target = p.tracks.find((t) => t.id === trackId);
+  if (target && items.length === 1 && target.kind === items[0].kind) items[0].trackId = target.id;
+  return place(deleteClips(p, ids), items, delta);
+}
+
+/** Moves one edge of a clip to timeline time `t`, within its source and neighbours. */
+export function trimClip(p: Project, id: string, edge: 'start' | 'end', t: Us): Project {
+  const found = findClip(p, id);
+  if (!found) return p;
+  const { clip, track } = found;
+  const asset = findAsset(p, clip.assetId);
+  const timed = !!asset && asset.kind !== 'image';
+  const index = track.clips.indexOf(clip);
+  const min = frameDuration(p.settings);
+
+  if (edge === 'start') {
+    const prev = track.clips[index - 1];
+    let lo = prev ? clipEnd(prev) : 0;
+    if (timed) lo = Math.max(lo, clip.start - clip.inPoint);
+    const start = Math.max(lo, Math.min(t, clipEnd(clip) - min));
+    const d = start - clip.start;
+    return updateClips(p, [id], (c) =>
+      timed ? { ...c, start, inPoint: c.inPoint + d } : { ...c, start, outPoint: c.outPoint - d },
+    );
+  }
+  const next = track.clips[index + 1];
+  let hi = next ? next.start : Infinity;
+  if (timed) hi = Math.min(hi, clip.start + asset.duration - clip.inPoint);
+  const end = Math.min(hi, Math.max(t, clip.start + min));
+  return updateClips(p, [id], (c) => ({ ...c, outPoint: c.inPoint + end - c.start }));
+}
+
+/** Splits at `t`: the given clips, or every clip under `t` when none are given. */
+export function splitClips(p: Project, t: Us, ids: readonly string[] = []): Project {
+  const set = new Set(ids);
+  return mapTracks(p, (track) => {
+    const hit = track.clips.find(
+      (c) => c.start < t && t < clipEnd(c) && (set.size === 0 || set.has(c.id)),
+    );
+    if (!hit) return track;
+    const timed = findAsset(p, hit.assetId)?.duration;
+    const head = t - hit.start;
+    const left: Clip = { ...hit, outPoint: hit.inPoint + head };
+    const right: Clip = {
+      ...hit,
+      id: newId(),
+      start: t,
+      inPoint: timed ? hit.inPoint + head : 0,
+      outPoint: timed ? hit.outPoint : clipDuration(hit) - head,
+      transitionIn: undefined,
+    };
+    return { ...track, clips: track.clips.flatMap((c) => (c === hit ? [left, right] : [c])) };
+  });
+}
+
+/** Nearest snap point within `threshold`, or null. */
+export function snap(t: Us, points: readonly Us[], threshold: Us): Us | null {
+  let best: Us | null = null;
+  let distance = threshold;
+  for (const p of points) {
+    const d = Math.abs(p - t);
+    if (d <= distance) {
+      best = p;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+export function snapPoints(p: Project, exclude: readonly string[], playhead: Us): Us[] {
+  const set = new Set(exclude);
+  const points = [0, playhead];
+  for (const t of p.tracks)
+    for (const c of t.clips) if (!set.has(c.id)) points.push(c.start, clipEnd(c));
+  return points;
+}
+
+const defaultTransform = () => ({ x: 0, y: 0, scale: 1, opacity: 1 });
+
+/** Adds an asset as a clip near `at`, creating a suitable track if there is none. */
+export function insertAsset(
+  p: Project,
+  asset: Asset,
+  at: Us,
+  trackId?: string,
+): { project: Project; clipId: string } {
+  const kind: TrackKind = asset.kind === 'audio' ? 'audio' : 'video';
+  let project = p;
+  if (!project.tracks.some((t) => t.kind === kind)) project = addTrack(project, kind);
+  const track =
+    project.tracks.find((t) => t.id === trackId && t.kind === kind) ??
+    project.tracks.findLast((t) => t.kind === kind)!;
+  const clip: Clip = {
+    id: newId(),
+    assetId: asset.id,
+    start: Math.max(0, at),
+    inPoint: 0,
+    outPoint: asset.duration || STILL_DURATION,
+    volume: 1,
+    transform: defaultTransform(),
+  };
+  return { project: place(project, [{ clip, trackId: track.id }], 0), clipId: clip.id };
+}
+
+export const defaultText = (): TextStyle => ({
+  content: 'Your title',
+  font: 'Segoe UI, system-ui, sans-serif',
+  size: 0.1,
+  weight: 700,
+  color: '#ffffff',
+  align: 'center',
+  background: null,
+});
+
+export function insertText(
+  p: Project,
+  at: Us,
+  trackId?: string,
+): { project: Project; clipId: string } {
+  const project = p.tracks.some((t) => t.kind === 'text') ? p : addTrack(p, 'text');
+  const track =
+    project.tracks.find((t) => t.id === trackId && t.kind === 'text') ??
+    project.tracks.find((t) => t.kind === 'text')!;
+  const clip: Clip = {
+    id: newId(),
+    start: Math.max(0, at),
+    inPoint: 0,
+    outPoint: STILL_DURATION,
+    volume: 1,
+    transform: defaultTransform(),
+    text: defaultText(),
+  };
+  return { project: place(project, [{ clip, trackId: track.id }], 0), clipId: clip.id };
+}
