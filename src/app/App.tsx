@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { ColorPage } from '../pages/ColorPage';
 import { DeliverPage } from '../pages/DeliverPage';
-import { AudioPage, CutPage, EditPage } from '../pages/EditPages';
-import { EffectsPage } from '../pages/EffectsPage';
+import { CutPage, EditPage } from '../pages/EditPages';
+import { FairlightPage } from '../pages/FairlightPage';
+import { FusionPage } from '../pages/FusionPage';
 import { MediaPage } from '../pages/MediaPage';
 import { PhotoPage } from '../pages/PhotoPage';
 import { importFiles } from '../state/media';
@@ -24,9 +25,9 @@ function Notice() {
     return () => clearTimeout(timer);
   }, [notice]);
   return (
-    <div role="status" className="fixed bottom-12 left-1/2 z-20 -translate-x-1/2">
+    <div role="status" className="fixed bottom-14 left-1/2 z-20 -translate-x-1/2">
       {notice && (
-        <div className="flex max-w-[90vw] items-center gap-2 rounded-md border border-black bg-raised py-1.5 pr-1.5 pl-3 text-bright shadow-lg">
+        <div className="flex max-w-[90vw] items-center gap-2 rounded-[3px] border border-black border-l-2 border-l-mark bg-raised py-0.5 pr-1 pl-3 text-bright">
           {notice}
           <button className="tool" onClick={() => editor().set({ notice: null })} aria-label="Dismiss">
             <Icon name="close" size={16} />
@@ -42,9 +43,9 @@ const PAGES: Record<Page, () => React.ReactNode> = {
   photo: PhotoPage,
   cut: CutPage,
   edit: EditPage,
-  effects: EffectsPage,
+  fusion: FusionPage,
   color: ColorPage,
-  audio: AudioPage,
+  fairlight: FairlightPage,
   deliver: DeliverPage,
 };
 

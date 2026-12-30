@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { exportProject, exportSize } from '../engine/export/exportProject';
 import { player } from '../engine/player';
+import { projectDuration } from '../model/ops';
 import { editor, useEditor } from '../state/store';
-import { clock } from './format';
+import { clock, timecode } from './format';
 
 type Status =
   | { step: 'ready' }
@@ -30,6 +31,7 @@ export function ExportDialog() {
   useEffect(() => {
     player.pause();
     dialog.current!.showModal();
+    dialog.current!.querySelector<HTMLElement>(':checked')?.focus();
     return () => abort.current?.abort();
   }, []);
 
@@ -74,22 +76,32 @@ export function ExportDialog() {
       aria-labelledby="export-title"
       onCancel={(e) => running && e.preventDefault()}
       onClose={close}
-      className="m-auto w-[min(400px,92vw)] rounded-md border border-black bg-panel p-5 text-ink select-text backdrop:bg-black/60"
+      className="m-auto w-[min(400px,92vw)] rounded-[3px] border border-black bg-panel text-ink select-text backdrop:bg-black/60"
     >
-      <h2 id="export-title" className="mb-4 text-[15px] font-semibold text-bright">Export MP4</h2>
-
+      <h2 id="export-title" className="panel-title">Quick Export</h2>
+      <div className="p-3">
       {(status.step === 'ready' || status.step === 'failed') && (
         <>
-          <fieldset className="mb-2 flex gap-4">
-            <legend className="mb-1.5 text-dim">Resolution</legend>
-            {PRESETS.map(([value, name]) => (
-              <label key={value} className="flex items-center gap-1.5">
-                <input type="radio" name="resolution" checked={resolution === value} onChange={() => setResolution(value)} />
-                {name}
-              </label>
-            ))}
-          </fieldset>
-          <p className="text-dim tabular-nums">{size.width}×{size.height}, {fps} fps</p>
+          <dl className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+            <dt className="text-right">Resolution</dt>
+            <dd role="radiogroup" aria-label="Resolution" className="grid grid-cols-3 gap-px border border-line bg-line">
+              {PRESETS.map(([value, name]) => (
+                <label
+                  key={value}
+                  className={`relative grid h-6 place-items-center focus-within:outline-1 focus-within:outline-bright ${resolution === value ? 'bg-mark font-semibold text-black' : 'bg-raised hover:text-bright'}`}
+                >
+                  <input type="radio" name="resolution" className="absolute inset-0 cursor-pointer opacity-0" checked={resolution === value} onChange={() => setResolution(value)} />
+                  {name}
+                </label>
+              ))}
+            </dd>
+            <dt className="text-right">File</dt>
+            <dd className="truncate text-bright" title={filename}>{filename}</dd>
+            <dt className="text-right">Frame</dt>
+            <dd className="text-bright tabular-nums">{size.width} × {size.height}, {fps} fps</dd>
+            <dt className="text-right">Length</dt>
+            <dd className="text-bright tabular-nums">{timecode(projectDuration(project), fps)}</dd>
+          </dl>
           {blocked && <p className="mt-3 text-alert">Some clips use missing files. Import those files again first.</p>}
           {status.step === 'failed' && <p className="mt-3 text-alert">Export failed: {status.message}</p>}
         </>
@@ -97,7 +109,7 @@ export function ExportDialog() {
 
       {running && (
         <>
-          <progress className="mb-2 h-2 w-full" value={status.frame} max={status.total} aria-label="Export progress" />
+          <progress className="mb-2 block h-1.5 w-full accent-mark" value={status.frame} max={status.total} aria-label="Export progress" />
           <p className="flex justify-between text-dim tabular-nums">
             <span>{Math.floor((status.frame / status.total) * 100)}%</span>
             <span>
@@ -118,7 +130,8 @@ export function ExportDialog() {
         </p>
       )}
 
-      <div className="mt-5 flex justify-end gap-2">
+      </div>
+      <div className="flex justify-end gap-2 border-t border-line bg-base p-2 [&>.btn]:rounded-[3px]">
         {running ? (
           <button className="btn" onClick={() => abort.current!.abort()}>Cancel export</button>
         ) : (

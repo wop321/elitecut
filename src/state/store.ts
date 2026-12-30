@@ -4,7 +4,7 @@ import type { Project, Us } from '../model/types';
 
 const HISTORY_LIMIT = 200;
 
-export type Page = 'media' | 'photo' | 'cut' | 'edit' | 'effects' | 'color' | 'audio' | 'deliver';
+export type Page = 'media' | 'photo' | 'cut' | 'edit' | 'fusion' | 'color' | 'fairlight' | 'deliver';
 
 export interface EditorState {
   project: Project;
@@ -55,10 +55,13 @@ export interface EditorState {
 /** Drops selected ids that no longer exist. */
 const prune = (project: Project, ids: string[]) => ids.filter((id) => findClip(project, id));
 
-/** Undo and redo change the timeline only, never which media is imported. */
+/** Undo and redo restore edits, photo grades included, but never which media is imported. */
 const withAssets = (project: Project, current: Project): Project => ({
   ...project,
-  assets: current.assets,
+  assets: current.assets.map((a) => {
+    const then = project.assets.find((b) => b.id === a.id);
+    return then && then.grade !== a.grade ? { ...a, grade: then.grade } : a;
+  }),
 });
 
 export const useEditor = create<EditorState>()((set) => ({

@@ -14,6 +14,8 @@ export interface Job {
   settings: Settings;
   status: 'waiting' | 'rendering' | 'done' | 'failed';
   progress: number;
+  /** Seconds spent rendering so far. */
+  elapsed: number;
   /** Result, speed or error, in words. */
   detail: string;
   url?: string;
@@ -32,7 +34,7 @@ const update = (id: string, patch: Partial<Job>) =>
 let abort: AbortController | null = null;
 
 export function addJob(job: Pick<Job, 'filename' | 'summary' | 'project' | 'settings'>) {
-  const next: Job = { ...job, id: crypto.randomUUID(), status: 'waiting', progress: 0, detail: '' };
+  const next: Job = { ...job, id: crypto.randomUUID(), status: 'waiting', progress: 0, elapsed: 0, detail: '' };
   useQueue.setState((s) => ({ jobs: [...s.jobs, next] }));
 }
 
@@ -57,7 +59,7 @@ export async function runQueue() {
       const { id } = job;
       const began = performance.now();
       let summary = '';
-      update(id, { status: 'rendering', progress: 0, detail: '' });
+      update(id, { status: 'rendering', progress: 0, elapsed: 0, detail: '' });
       try {
         const blob = await exportProject(player.pool, job.project, {
           ...job.settings,
@@ -66,11 +68,11 @@ export async function runQueue() {
             const seconds = (performance.now() - began) / 1000;
             const speed = total / job.project.settings.fps / seconds;
             summary = `${speed.toFixed(1)}× real time${copied ? `, ${Math.round((copied / total) * 100)}% copied` : ''}`;
-            update(id, { progress: frame / total });
+            update(id, { progress: frame / total, elapsed: seconds });
           },
         });
         const url = URL.createObjectURL(blob);
-        update(id, { status: 'done', progress: 1, url, detail: `${(blob.size / 1e6).toFixed(1)} MB, ${summary}` });
+        update(id, { status: 'done', progress: 1, elapsed: (performance.now() - began) / 1000, url, detail: `${(blob.size / 1e6).toFixed(1)} MB, ${summary}` });
         Object.assign(document.createElement('a'), { href: url, download: job.filename }).click();
       } catch (e) {
         if (controller.signal.aborted) update(id, { status: 'waiting', progress: 0 });

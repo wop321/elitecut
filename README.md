@@ -6,9 +6,9 @@ A fast video editor that runs in the browser. Media never leaves your machine: d
 - **Media:** view clips, set in and out points, see file details
 - **Photo:** adjust stills and save them as JPEG or PNG
 - **Cut** and **Edit:** two layouts for a multi-track timeline with trimming, blade, snapping, markers, titles, transitions and keyframes
-- **Effects:** chain blur, glow, chroma key and other effects as nodes
+- **Fusion:** chain blur, glow, chroma key and other effects as nodes
 - **Color:** wheels, curves, looks and scopes
-- **Audio:** track mixer with equalizer, pan, solo and meters
+- **Fairlight:** track mixer with equalizer, pan, solo and meters
 - **Deliver:** render queue for H.264, H.265, AV1 and VP9
 
 Exports copy unedited H.264 footage as it is and re-encode only what changed. Projects save themselves in the browser. See Help for keyboard shortcuts.

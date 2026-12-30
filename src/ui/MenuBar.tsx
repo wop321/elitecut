@@ -147,7 +147,7 @@ function Menu({ items, onClose }: { items: Item[]; onClose(): void }) {
       ref={ref}
       role="menu"
       onKeyDown={arrows}
-      className="absolute top-full left-0 z-30 min-w-60 border border-black bg-panel py-1 shadow-xl shadow-black/50"
+      className="absolute top-full left-0 z-30 min-w-56 border border-black bg-panel py-1"
     >
       {items.map((item, i) =>
         item ? (
@@ -161,7 +161,7 @@ function Menu({ items, onClose }: { items: Item[]; onClose(): void }) {
               item.run();
             }}
             onPointerEnter={(e) => e.currentTarget.focus()}
-            className="flex w-full items-center py-1 pr-3 text-left outline-none focus:bg-raised focus:text-bright disabled:opacity-40"
+            className="flex h-6 w-full items-center pr-3 text-left outline-none focus:bg-mark focus:text-black focus:[&>span]:text-black disabled:opacity-40"
           >
             <span className="w-6 text-center">{item.checked && '✓'}</span>
             <span className="flex-1">{item.label}</span>
@@ -199,7 +199,7 @@ export function MenuBar() {
     <nav
       ref={bar}
       aria-label="Main menu"
-      className="flex h-8 items-center bg-chrome px-3"
+      className="flex h-7 items-center bg-chrome pr-3 pl-2"
       onKeyDown={(e) => {
         if (open === null) return;
         if (e.key === 'Escape') close(open);
@@ -211,13 +211,13 @@ export function MenuBar() {
       }}
     >
       <Logo size={24} />
-      <h1 className="mr-2 ml-2.5">EliteCut</h1>
+      <h1 className="mr-2 ml-2 font-semibold text-bright">EliteCut</h1>
       {list.map(([name, items], i) => (
         <div key={name} className="relative">
           <button
             aria-haspopup="menu"
             aria-expanded={open === i}
-            className={`h-6 rounded-sm px-2 hover:text-bright ${open === i ? 'bg-raised text-bright' : ''}`}
+            className={`h-7 px-2 hover:text-bright ${open === i ? 'bg-raised text-bright' : ''}`}
             onClick={() => setOpen(open === i ? null : i)}
             onPointerEnter={() => open !== null && setOpen(i)}
           >

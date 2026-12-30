@@ -19,16 +19,18 @@ function Tab({ icon, label, on, disabled, onClick }: TabProps) {
       aria-pressed={on}
       aria-label={label}
       title={label}
-      className={`flex h-6.5 items-center gap-2.5 px-3.5 hover:text-bright disabled:opacity-40 ${on ? 'text-bright' : ''}`}
+      className={`flex h-full items-center gap-2 px-3 hover:text-bright disabled:opacity-40 ${on ? 'bg-raised text-bright' : ''}`}
     >
-      <Icon name={icon} size={22} />
+      <span className={on ? 'text-mark' : ''}>
+        <Icon name={icon} size={18} />
+      </span>
       <span className="hidden min-[1100px]:inline">{label}</span>
     </button>
   );
 }
 
 /** Pages with the library panel on the left, and with the inspector or mixer on the right. */
-export const BROWSER_PAGES: Page[] = ['cut', 'edit', 'effects', 'audio'];
+export const BROWSER_PAGES: Page[] = ['cut', 'edit', 'fusion', 'fairlight'];
 export const SIDE_PAGES: Page[] = ['cut', 'edit'];
 
 const PAGE_ICONS: Record<Page, IconName> = {
@@ -36,9 +38,9 @@ const PAGE_ICONS: Record<Page, IconName> = {
   photo: 'photo',
   cut: 'editPage',
   edit: 'timeline',
-  effects: 'effects',
+  fusion: 'effects',
   color: 'color',
-  audio: 'audio',
+  fairlight: 'audio',
   deliver: 'deliver',
 };
 
@@ -54,8 +56,8 @@ export function PanelBar() {
   const right = (value: typeof side) => () => set({ side: side === value ? null : value });
 
   return (
-    <header className="grid h-10.5 grid-cols-[1fr_auto_1fr] items-center border-y border-line bg-base">
-      <div className="flex divide-x divide-black">
+    <header className="grid h-8 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-y border-line bg-base">
+      <div className="flex h-full divide-x divide-line">
         {BROWSER_PAGES.includes(page) && (
           <>
         <Tab icon="pool" label="Media Pool" on={browser === 'media'} onClick={left('media')} />
@@ -65,13 +67,13 @@ export function PanelBar() {
           </>
         )}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 px-3">
         <input
           key={name}
           aria-label="Project name"
           defaultValue={name}
           maxLength={60}
-          className="field-sizing-content max-w-64 rounded-sm bg-transparent px-1 text-right text-[15px] font-semibold text-bright"
+          className="field-sizing-content max-w-64 rounded-sm bg-transparent px-1 text-right text-[13px] font-semibold text-bright"
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
@@ -81,9 +83,9 @@ export function PanelBar() {
             else if (value !== name) commit((p) => ({ ...p, name: value }));
           }}
         />
-        <span className="w-16 border-l border-[#3c3c44] pl-3 text-dim">{saved ? 'Saved' : 'Edited'}</span>
+        <span className="w-14 text-dim">{saved ? 'Saved' : 'Edited'}</span>
       </div>
-      <div className="flex justify-end divide-x divide-black">
+      <div className="flex h-full justify-end divide-x divide-line">
         <Tab icon="export" label="Quick Export" disabled={empty} onClick={() => set({ dialog: 'export' })} />
         <Tab icon="fullscreen" label="Full Screen" onClick={toggleFullscreen} />
         {SIDE_PAGES.includes(page) && (
@@ -99,33 +101,40 @@ export function PanelBar() {
 
 export function PageBar() {
   const current = useEditor((s) => s.page);
-  const { set } = editor();
+  const settings = useEditor((s) => s.project.settings);
   return (
-    <footer className="grid h-9 grid-cols-[1fr_auto_1fr] items-center border-t border-line bg-base">
-      <span className="flex items-center gap-2 pl-6 text-sm font-semibold">
+    <footer className="grid h-11 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-line bg-base">
+      <span className="flex items-center gap-2 pl-3 text-[13px] font-semibold text-bright">
         <Logo size={24} />
         EliteCut
       </span>
       <nav aria-label="Pages" className="flex h-full">
-        {PAGES.map(([page, name], i) => (
-          <button
-            key={page}
-            title={`${name} (Shift+${i + 1})`}
-            aria-label={name}
-            aria-current={current === page ? 'page' : undefined}
-            onClick={() => openPage(page)}
-            className={`flex h-full items-center justify-center gap-2 border-b-2 px-3 min-[1300px]:w-26 ${
-              current === page ? 'border-mark bg-black text-bright' : 'border-transparent hover:text-bright'
-            }`}
-          >
-            <Icon name={PAGE_ICONS[page]} />
-            <span className="hidden min-[1000px]:inline">{name}</span>
-          </button>
-        ))}
+        {PAGES.map(([page, name], i) => {
+          const on = current === page;
+          return (
+            <button
+              key={page}
+              title={`${name} (Shift+${i + 1})`}
+              aria-current={on ? 'page' : undefined}
+              onClick={() => openPage(page)}
+              className={`flex h-full w-19 flex-col items-center justify-center gap-0.5 border-t-2 text-[11px] leading-none ${
+                on ? 'border-mark bg-panel text-bright' : 'border-transparent hover:text-bright'
+              }`}
+            >
+              <span className={on ? 'text-mark' : ''}>
+                <Icon name={PAGE_ICONS[page]} size={19} />
+              </span>
+              {name}
+            </button>
+          );
+        })}
       </nav>
-      <div className="flex justify-end pr-3">
-        <button className="tool" title="Project settings" aria-label="Project settings" onClick={() => set({ dialog: 'settings' })}>
-          <Icon name="settings" />
+      <div className="flex items-center justify-end gap-2 pr-2">
+        <span className="hidden truncate text-[11px] text-dim tabular-nums min-[1000px]:inline">
+          {settings.width}×{settings.height}, {settings.fps} fps
+        </span>
+        <button className="tool" title="Project settings" aria-label="Project settings" onClick={() => editor().set({ dialog: 'settings' })}>
+          <Icon name="settings" size={18} />
         </button>
       </div>
     </footer>

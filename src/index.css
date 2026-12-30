@@ -10,7 +10,7 @@
   --color-ink: #b4b4ba;
   --color-bright: #ffffff;
   --color-dim: #8d8d95;
-  --color-mark: #e5533d;
+  --color-mark: #f0b429;
   --color-alert: #ff8a78;
   --font-sans: 'Open Sans Variable', 'Segoe UI', system-ui, sans-serif;
 }
@@ -24,14 +24,46 @@ body,
 body {
   background: var(--color-line);
   color: var(--color-ink);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.35;
   overflow: hidden;
   accent-color: #a9a9b0;
   user-select: none;
 }
 
 @layer base {
+  /* A hairline track with a small round knob. */
+  input[type='range'] {
+    appearance: none;
+    height: 16px;
+    background: linear-gradient(#0c0c0e, #0c0c0e) center / 100% 2px no-repeat;
+    cursor: pointer;
+    &::-webkit-slider-thumb {
+      appearance: none;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #9b9ba3;
+    }
+    &::-moz-range-thumb {
+      width: 9px;
+      height: 9px;
+      border: 0;
+      border-radius: 50%;
+      background: #9b9ba3;
+    }
+    &:hover::-webkit-slider-thumb {
+      background: #dcdce0;
+    }
+  }
+  select {
+    appearance: none;
+    padding-right: 20px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='m2 3.500 3 3 3-3' fill='none' stroke='%238d8d95' stroke-width='1.200'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: right 5px center !important;
+    background-size: 10px !important;
+  }
   button:not(:disabled),
   select {
     cursor: pointer;
@@ -78,9 +110,9 @@ body {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 28px;
+  height: 24px;
   padding-inline: 14px;
-  border-radius: 14px;
+  border-radius: 3px;
   white-space: nowrap;
   border: 1px solid #55555e;
   &:hover:not(:disabled) {
@@ -104,12 +136,96 @@ body {
 }
 
 @utility field {
-  height: 26px;
-  padding-inline: 7px;
-  border-radius: 3px;
+  height: 22px;
+  padding-inline: 6px;
+  border-radius: 2px;
   border: 1px solid var(--color-line);
   background: var(--color-well);
   color: #dcdce0;
   min-width: 0;
   user-select: text;
+}
+
+/* A number that can be dragged or typed. */
+@utility value {
+  height: 20px;
+  min-width: 0;
+  padding-inline: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 2px;
+  background: var(--color-well);
+  color: #dcdce0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  &:not(:focus) {
+    cursor: ew-resize;
+  }
+  &:focus {
+    user-select: text;
+  }
+}
+
+/* Small icon button at the end of a parameter row. */
+@utility mini {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--color-dim);
+  &:hover:not(:disabled) {
+    color: var(--color-bright);
+  }
+  &:disabled {
+    opacity: 0.35;
+  }
+}
+
+/* The on/off dot in a section header. */
+@utility switch {
+  position: relative;
+  width: 18px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: #0c0c0e;
+  &::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #74747c;
+  }
+  &[aria-checked='true']::after {
+    left: 10px;
+    background: var(--color-mark);
+  }
+}
+
+@utility jog {
+  height: 11px;
+  width: 100%;
+  touch-action: none;
+  cursor: ew-resize;
+  border-radius: 5px;
+  background-color: #101012;
+  background-image:
+    repeating-linear-gradient(90deg, #4c4c54 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, #0c0c0e, #2c2c32, #0c0c0e);
+  mask-image: linear-gradient(90deg, #0008, #000 25% 75%, #0008);
+}
+
+/* Title strip at the top of every panel. */
+@utility panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  flex-shrink: 0;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-base);
+  color: var(--color-bright);
 }

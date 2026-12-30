@@ -1,12 +1,11 @@
-import { useEffect, useRef, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { player } from '../engine/player';
 import { layersAt } from '../engine/renderGraph';
 import { clipTransform, findClip, projectDuration, setTransform, updateClips } from '../model/ops';
 import { grabStill, markRange, toggleMarker } from '../app/actions';
 import { editor, useEditor } from '../state/store';
 import { timecode } from './format';
-import { Group, Tool } from './controls';
-import { Icon } from './Icon';
+import { Tool } from './controls';
 
 function Timecode({ of }: { of: 'playhead' | 'duration' }) {
   const text = useEditor((s) =>
@@ -42,37 +41,41 @@ export function ShapeSelect({ className }: { className: string }) {
   );
 }
 
+const SELECT = 'h-6 shrink-0 rounded-[2px] bg-transparent pl-1.5 hover:bg-raised hover:text-bright';
+
 function Transport() {
   const playing = useEditor((s) => s.playing);
   const loop = useEditor((s) => s.loop);
   return (
-    <div className="flex h-12 shrink-0 items-center justify-between gap-2 overflow-hidden border-t border-line bg-base px-3">
-      <div className="flex flex-1">
-        <Tool icon="stepBack" label="Back one frame" shortcut="←" onClick={() => player.step(-1)} />
-        <Tool icon="stepForward" label="Forward one frame" shortcut="→" onClick={() => player.step(1)} />
-        <Tool icon="markIn" label="Mark in" shortcut="I" onClick={() => markRange('in')} />
-        <Tool icon="markOut" label="Mark out" shortcut="O" onClick={() => markRange('out')} />
-        <Tool icon="marker" label="Add or remove marker" shortcut="M" size={18} onClick={toggleMarker} />
-      </div>
-      <div className="flex gap-2.5">
-        <Tool size={24} icon="prevEdit" label="Previous edit" shortcut="↑" onClick={() => player.toEdit(-1)} />
-        <Tool size={24} icon="stop" label="Stop" disabled={!playing} onClick={() => player.pause()} />
-        <Tool
-          size={24}
-          icon={playing ? 'pause' : 'play'}
-          label={playing ? 'Pause' : 'Play'}
-          shortcut="Space"
-          onClick={() => player.toggle()}
-        />
-        <Tool size={24} icon="nextEdit" label="Next edit" shortcut="↓" onClick={() => player.toEdit(1)} />
-        <Tool size={24} icon="loop" label="Loop" shortcut="L" on={loop} onClick={() => editor().set({ loop: !loop })} />
-      </div>
-      <div className="flex flex-1 items-center justify-end">
-        <Tool icon="toStart" label="Go to start" shortcut="Home" onClick={() => player.seek(0)} />
-        <Tool icon="toEnd" label="Go to end" shortcut="End" onClick={() => player.toEnd()} />
-        <span className="pl-3 text-[15px] font-semibold text-bright">
+    <div className="@container shrink-0 border-t border-line bg-base">
+      <div className="flex h-9 items-center justify-between gap-1 overflow-hidden px-2 [&_.tool]:min-w-6.5 [&_.tool]:px-0">
+        <div className="flex flex-1 @max-[430px]:hidden">
+          <Tool size={18} icon="markIn" label="Mark in" shortcut="I" onClick={() => markRange('in')} />
+          <Tool size={18} icon="markOut" label="Mark out" shortcut="O" onClick={() => markRange('out')} />
+          <Tool size={16} icon="marker" label="Add or remove marker" shortcut="M" onClick={toggleMarker} />
+        </div>
+        <div className="flex">
+          <Tool size={17} icon="toStart" label="Go to start" shortcut="Home" onClick={() => player.seek(0)} />
+          <Tool size={18} icon="prevEdit" label="Previous edit" shortcut="↑" onClick={() => player.toEdit(-1)} />
+          <Tool size={18} icon="stepBack" label="Back one frame" shortcut="←" onClick={() => player.step(-1)} />
+          <Tool size={16} icon="stop" label="Stop" disabled={!playing} onClick={() => player.pause()} />
+          <Tool
+            size={20}
+            icon={playing ? 'pause' : 'play'}
+            label={playing ? 'Pause' : 'Play'}
+            shortcut="Space"
+            onClick={() => player.toggle()}
+          />
+          <Tool size={18} icon="stepForward" label="Forward one frame" shortcut="→" onClick={() => player.step(1)} />
+          <Tool size={18} icon="nextEdit" label="Next edit" shortcut="↓" onClick={() => player.toEdit(1)} />
+          <Tool size={17} icon="toEnd" label="Go to end" shortcut="End" onClick={() => player.toEnd()} />
+          <span className="[&_.tool[aria-pressed=true]]:text-mark">
+            <Tool size={18} icon="loop" label="Loop" shortcut="L" on={loop} onClick={() => editor().set({ loop: !loop })} />
+          </span>
+        </div>
+        <div className="flex-1 pr-1 text-right text-[14px] text-bright">
           <Timecode of="playhead" />
-        </span>
+        </div>
       </div>
     </div>
   );
@@ -87,6 +90,8 @@ export function Preview() {
   const safeAreas = useEditor((s) => s.safeAreas);
   const bypass = useEditor((s) => s.bypass);
   const previewScale = useEditor((s) => s.previewScale);
+  /** Screen pixels per frame pixel; 0 fits the frame in the panel. */
+  const [zoom, setZoom] = useState(0);
 
   useEffect(() => {
     try {
@@ -159,33 +164,25 @@ export function Preview() {
   const ratio = settings.width / settings.height;
   return (
     <section aria-label="Viewer" className="flex min-h-0 min-w-0 flex-col bg-base">
-      <div className="flex h-8.5 shrink-0 items-center border-b border-line">
-        <Group>
-          <Tool
-            icon="safe"
-            label="Safe areas"
-            on={safeAreas}
-            onClick={() => editor().set({ safeAreas: !safeAreas })}
-          />
-          <Tool icon="still" label="Grab still to media pool" onClick={() => void grabStill()} />
-          <Tool
-            icon="bypass"
-            label="Bypass color and effects"
-            on={bypass}
-            onClick={() => editor().set({ bypass: !bypass })}
-          />
-        </Group>
-        <span className="ml-auto flex items-center gap-1.5 pr-3" title="Timeline duration">
-          <Icon name="timer" size={18} />
-          <span className="border border-black bg-well px-1 text-bright">
-            <Timecode of="duration" />
-          </span>
-        </span>
-        <Group end>
+      <div className="@container shrink-0 border-b border-line">
+        <div className="flex h-7.5 items-center gap-1 overflow-hidden pr-1.5 pl-2 [&_.tool]:h-6 [&_.tool]:min-w-6 [&_.tool[aria-pressed=true]]:text-mark">
+          <select
+            aria-label="Viewer zoom"
+            title="Viewer zoom"
+            className={SELECT}
+            value={zoom}
+            onChange={(e) => setZoom(+e.target.value)}
+          >
+            <option value={0}>Fit</option>
+            <option value={0.25}>25%</option>
+            <option value={0.5}>50%</option>
+            <option value={1}>100%</option>
+            <option value={2}>200%</option>
+          </select>
           <select
             aria-label="Preview quality"
             title="Preview quality. Exports are always full quality."
-            className="h-7 bg-transparent"
+            className={SELECT}
             value={previewScale}
             onChange={(e) => editor().set({ previewScale: +e.target.value })}
           >
@@ -193,17 +190,23 @@ export function Preview() {
             <option value={0.5}>Half</option>
             <option value={0.25}>Quarter</option>
           </select>
-        </Group>
-        <Group end>
-          <ShapeSelect className="h-7 bg-transparent" />
-        </Group>
+          <ShapeSelect className={SELECT} />
+          <span className="flex-1 truncate text-center text-dim" title="Timeline duration">
+            <span className="@max-[420px]:hidden">
+              <Timecode of="duration" />
+            </span>
+          </span>
+          <Tool size={18} icon="safe" label="Safe areas" on={safeAreas} onClick={() => editor().set({ safeAreas: !safeAreas })} />
+          <Tool size={18} icon="still" label="Grab still to media pool" onClick={() => void grabStill()} />
+          <Tool size={18} icon="bypass" label="Bypass color and effects" on={bypass} onClick={() => editor().set({ bypass: !bypass })} />
+        </div>
       </div>
-      <div id="viewer" className="grid min-h-0 flex-1 place-items-center bg-[#19191b] [container-type:size]">
+      <div id="viewer" className="grid min-h-0 flex-1 place-items-center overflow-auto bg-well [container-type:size]">
         <div
           ref={hostRef}
           onPointerDown={drag}
           className="relative touch-none overflow-hidden bg-black"
-          style={{ aspectRatio: ratio, width: `min(100cqw, ${100 * ratio}cqh)` }}
+          style={{ aspectRatio: ratio, width: zoom ? settings.width * zoom : `min(100cqw, ${100 * ratio}cqh)` }}
         >
           {safeAreas && (
             <div className="pointer-events-none absolute inset-[5%] border border-white/60">

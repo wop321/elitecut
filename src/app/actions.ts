@@ -183,9 +183,9 @@ export const PAGES: [Page, string][] = [
   ['photo', 'Photo'],
   ['cut', 'Cut'],
   ['edit', 'Edit'],
-  ['effects', 'Effects'],
+  ['fusion', 'Fusion'],
   ['color', 'Color'],
-  ['audio', 'Audio'],
+  ['fairlight', 'Fairlight'],
   ['deliver', 'Deliver'],
 ];
 

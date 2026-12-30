@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { player } from '../engine/player';
-import { LOOKS, neutralGrade, sampleCurve } from '../model/look';
-import type { CurvePoint, Grade, Project, Wheel } from '../model/types';
+import { neutralGrade, sampleCurve } from '../model/look';
+import type { CurvePoint, Effect, Grade, Project, Wheel } from '../model/types';
 import { editor } from '../state/store';
-import { Tool } from './controls';
-import { Section, Slider, useGesture } from './Inspector';
+import { Looks, Mini, SavedGrades, SaveGrade } from './ColorGallery';
+import { paint, SHOT, type Picture } from './ColorThumbs';
+import { JogWheel, NumberBox, Reset, Section, Slider, useGesture } from './fields';
 
 export interface GradeEditor {
   grade: Grade;
   /** Returns an edit that changes the grade. */
   edit(patch: Partial<Grade>): (p: Project) => Project;
 }
+
+const RGB = ['#e5645a', '#5fbf6b', '#5b93e8'];
 
 // --- Wheels ---
 
@@ -20,16 +23,22 @@ const AXES = [110, 230, 350].map((deg) => {
   return [Math.cos(a), -Math.sin(a)];
 });
 
-function ColorWheel({ name, value, range, onEdit }: {
+const PARTS = [['Master', '#c9c9cf', 3], ['Red', RGB[0], 0], ['Green', RGB[1], 1], ['Blue', RGB[2], 2]] as const;
+
+function ColorWheel({ name, value, range, size, onEdit }: {
   name: string;
   value: Wheel;
   /** Amount at the rim. */
   range: number;
+  /** Classes that give the wheel its height; it stays round inside. */
+  size: string;
   onEdit(value: Wheel): (p: Project) => Project;
 }) {
   const { begin, end, apply } = useGesture();
   const x = ((2 / 3) * AXES.reduce((n, [ax], i) => n + value[i] * ax, 0)) / range;
   const y = ((2 / 3) * AXES.reduce((n, [, ay], i) => n + value[i] * ay, 0)) / range;
+  // Numbers can push the puck past the rim, so keep it where it can be grabbed.
+  const rim = Math.max(1, Math.hypot(x, y));
 
   const set = (px: number, py: number) => {
     const k = Math.min(1, 1 / (Math.hypot(px, py) || 1));
@@ -49,128 +58,201 @@ function ColorWheel({ name, value, range, onEdit }: {
     );
   };
   const nudge = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] } as Record<string, number[]>;
+  const part = (i: number) => (v: number) => onEdit(value.map((old, k) => (k === i ? v : old)) as Wheel);
 
   return (
-    <div className="flex min-w-0 flex-col items-center gap-1.5">
-      <div className="flex w-full items-center justify-between">
-        <span className="text-bright">{name}</span>
-        <button className="text-xs text-dim hover:text-bright" onClick={() => apply(onEdit([0, 0, 0, 0]))}>
-          Reset
-        </button>
+    <div role="group" aria-label={name} className="flex min-h-0 min-w-0 flex-col items-center gap-1.5">
+      <div className="flex h-5 w-full shrink-0 items-center">
+        <span className="w-5" />
+        <span className="flex-1 text-center text-bright">{name}</span>
+        <Reset label={name} disabled={value.every((v) => !v)} onClick={() => apply(onEdit([0, 0, 0, 0]))} />
       </div>
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label={`${name} color balance`}
-        aria-valuenow={Math.round(Math.hypot(x, y) * 100)}
-        aria-valuetext={value.slice(0, 3).map((v, i) => `${'RGB'[i]} ${v.toFixed(2)}`).join(', ')}
-        onPointerDown={drag}
-        onPointerMove={drag}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onKeyDown={(e) => {
-          const by = nudge[e.key];
-          if (!by) return;
-          e.preventDefault();
-          e.stopPropagation();
-          set(x + by[0], y + by[1]);
-        }}
-        className="relative aspect-square w-full max-w-36 cursor-crosshair touch-none rounded-full p-1.5"
-        style={{ background: 'conic-gradient(from -20deg, #d55, #c5c, #55d, #5cc, #5c5, #cc5, #d55)' }}
-      >
-        <div className="h-full w-full rounded-full bg-[radial-gradient(#3a3a41,#1d1d21)]" />
+      <div className={`grid w-full place-items-center [container-type:size] ${size}`}>
         <div
-          className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white"
-          style={{ left: `${50 + x * 46}%`, top: `${50 + y * 46}%` }}
-        />
+          role="slider"
+          tabIndex={0}
+          aria-label={`${name} color balance`}
+          aria-valuenow={Math.round(Math.hypot(x, y) * 100)}
+          aria-valuetext={value.slice(0, 3).map((v, i) => `${'RGB'[i]} ${v.toFixed(2)}`).join(', ')}
+          onPointerDown={drag}
+          onPointerMove={drag}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onKeyDown={(e) => {
+            const by = nudge[e.key];
+            if (!by) return;
+            e.preventDefault();
+            e.stopPropagation();
+            set(x + by[0], y + by[1]);
+          }}
+          className="relative aspect-square w-[min(100cqw,100cqh)] cursor-crosshair touch-none rounded-full p-[3px]"
+          style={{ background: 'conic-gradient(from -20deg, #b5483f, #a4469c, #4a62c0, #3f9aa4, #459a4f, #a69a3d, #b5483f)' }}
+        >
+          <div className="h-full w-full rounded-full border border-black bg-[radial-gradient(#2c2c31,#1c1c1f)]" />
+          <svg viewBox="0 0 100 100" aria-hidden="true" className="pointer-events-none absolute inset-0">
+            <path d="M4 50H96M50 4V96" stroke="#45454d" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            <path d={`M50 50L${50 + (x / rim) * 47} ${50 + (y / rim) * 47}`} stroke="#8d8d95" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <div
+            className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black bg-[#ededf0]"
+            style={{ left: `${50 + (x / rim) * 47}%`, top: `${50 + (y / rim) * 47}%` }}
+          />
+        </div>
       </div>
-      <input
-        type="range"
-        aria-label={`${name} brightness`}
-        className="w-full max-w-36"
-        min={-range}
-        max={range}
-        step={range / 200}
-        value={value[3]}
-        onPointerDown={begin}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onDoubleClick={() => apply(onEdit([value[0], value[1], value[2], 0]))}
-        onChange={(e) => apply(onEdit([value[0], value[1], value[2], e.target.valueAsNumber]))}
-      />
-      <div className="flex w-full max-w-36 justify-between text-[11px] tabular-nums">
-        {['text-[#ff8a80]', 'text-[#8fd694]', 'text-[#8ab4ff]'].map((color, i) => (
-          <span key={color} className={color}>{(value[i] + value[3]).toFixed(2)}</span>
-        ))}
+      <div className="w-full max-w-52 shrink-0">
+        <JogWheel label={`${name} master`} value={value[3]} min={-range} max={range} step={range / 200} onEdit={part(3)} />
+        <div className="mt-1.5 grid grid-cols-4 gap-0.5">
+          {PARTS.map(([part_, accent, i]) => (
+            <NumberBox
+              key={part_}
+              label={`${name} ${part_.toLowerCase()}`}
+              value={value[i]}
+              min={-range}
+              max={range}
+              step={0.005}
+              digits={2}
+              accent={accent}
+              className="w-full px-0! text-[11px]"
+              onEdit={part(i)}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
-export function Wheels({ grade, edit }: GradeEditor) {
+export function Wheels({ grade, edit, stacked = false }: GradeEditor & { stacked?: boolean }) {
+  const size = stacked ? 'h-28' : 'min-h-0 flex-1';
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] justify-items-center gap-4 p-3">
-      <ColorWheel name="Lift" value={grade.lift} range={0.3} onEdit={(lift) => edit({ lift })} />
-      <ColorWheel name="Gamma" value={grade.gamma} range={0.6} onEdit={(gamma) => edit({ gamma })} />
-      <ColorWheel name="Gain" value={grade.gain} range={0.8} onEdit={(gain) => edit({ gain })} />
-      <ColorWheel name="Offset" value={grade.offset} range={0.3} onEdit={(offset) => edit({ offset })} />
+    <div className={stacked ? 'grid grid-cols-2 gap-x-3 gap-y-3 px-2.5 pt-1' : 'grid min-h-0 flex-1 grid-cols-4 grid-rows-[minmax(0,1fr)] gap-4 px-3 py-1.5'}>
+      <ColorWheel size={size} name="Lift" value={grade.lift} range={0.3} onEdit={(lift) => edit({ lift })} />
+      <ColorWheel size={size} name="Gamma" value={grade.gamma} range={0.6} onEdit={(gamma) => edit({ gamma })} />
+      <ColorWheel size={size} name="Gain" value={grade.gain} range={0.8} onEdit={(gain) => edit({ gain })} />
+      <ColorWheel size={size} name="Offset" value={grade.offset} range={0.3} onEdit={(offset) => edit({ offset })} />
     </div>
   );
 }
 
-// --- Sliders and looks ---
+// --- Adjustments ---
 
-export function Adjustments({ grade: g, edit }: GradeEditor) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-2 px-3 py-2">
-      <Slider label="Temp" value={g.temperature * 100} min={-100} max={100} unit="" reset={0} onEdit={(v) => edit({ temperature: v / 100 })} />
-      <Slider label="Tint" value={g.tint * 100} min={-100} max={100} unit="" reset={0} onEdit={(v) => edit({ tint: v / 100 })} />
-      <Slider label="Contrast" value={g.contrast * 100} min={0} max={200} reset={100} onEdit={(v) => edit({ contrast: v / 100 })} />
-      <Slider label="Pivot" value={g.pivot * 100} min={0} max={100} reset={43.5} onEdit={(v) => edit({ pivot: v / 100 })} />
-      <Slider label="Saturation" value={g.saturation * 100} min={0} max={200} reset={100} onEdit={(v) => edit({ saturation: v / 100 })} />
-      <Slider label="Hue" value={g.hue} min={-180} max={180} unit="°" reset={0} onEdit={(v) => edit({ hue: v })} />
-    </div>
-  );
+interface Setting {
+  key: 'temperature' | 'tint' | 'contrast' | 'pivot' | 'saturation' | 'hue';
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  digits: number;
+  /** Shown value for each stored unit. */
+  scale: number;
 }
 
-export function Looks({ edit }: GradeEditor) {
+const TONE: Setting[] = [
+  { key: 'contrast', label: 'Contrast', min: 0, max: 2, step: 0.005, digits: 2, scale: 1 },
+  { key: 'pivot', label: 'Pivot', min: 0, max: 1, step: 0.005, digits: 3, scale: 1 },
+  { key: 'saturation', label: 'Saturation', min: 0, max: 2, step: 0.005, digits: 2, scale: 1 },
+];
+const BALANCE: Setting[] = [
+  { key: 'temperature', label: 'Temp', min: -100, max: 100, step: 1, digits: 0, scale: 100 },
+  { key: 'tint', label: 'Tint', min: -100, max: 100, step: 1, digits: 0, scale: 100 },
+  { key: 'hue', label: 'Hue', min: -180, max: 180, step: 1, digits: 0, scale: 1 },
+];
+const NEUTRAL = neutralGrade();
+
+function Values({ settings, grade, edit }: GradeEditor & { settings: Setting[] }) {
   return (
-    <ul className="p-1.5">
-      <li>
-        <button className="w-full rounded-sm px-2 py-1.5 text-left hover:bg-raised hover:text-bright" onClick={() => editor().commit(edit(neutralGrade()))}>
-          None
-        </button>
-      </li>
-      {LOOKS.map(([name, look]) => (
-        <li key={name}>
-          <button
-            className="w-full rounded-sm px-2 py-1.5 text-left hover:bg-raised hover:text-bright"
-            onClick={() => editor().commit(edit({ ...neutralGrade(), ...look }))}
-          >
-            {name}
-          </button>
-        </li>
+    <div className="flex h-7 shrink-0 items-center justify-evenly px-3">
+      {settings.map(({ key, label, scale, ...limits }) => (
+        <div key={key} className="flex items-center">
+          <span className="pr-1.5">{label}</span>
+          <NumberBox label={label} {...limits} value={grade[key] * scale} onEdit={(v) => edit({ [key]: v / scale })} />
+          <Reset
+            label={label}
+            disabled={Math.abs(grade[key] - NEUTRAL[key]) < 1e-6}
+            onClick={() => editor().commit(edit({ [key]: NEUTRAL[key] }))}
+          />
+        </div>
       ))}
-    </ul>
+    </div>
   );
+}
+
+/** Wheels with the tone and balance values around them, filling the height given. */
+export function Primaries(props: GradeEditor) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col pt-1 pb-1.5">
+      <Values settings={TONE} {...props} />
+      <Wheels {...props} />
+      <Values settings={BALANCE} {...props} />
+    </div>
+  );
+}
+
+/** The same values as rows with sliders, for a narrow column. */
+export function Adjustments({ grade, edit }: GradeEditor) {
+  return [...BALANCE.slice(0, 2), ...TONE, BALANCE[2]].map(({ key, label, scale, ...limits }) => (
+    <Slider
+      key={key}
+      label={label}
+      {...limits}
+      value={grade[key] * scale}
+      reset={NEUTRAL[key] * scale}
+      onEdit={(v) => edit({ [key]: v / scale })}
+    />
+  ));
 }
 
 // --- Curves ---
 
 const CHANNELS = [
-  ['y', 'All', '#e8e8ec'],
-  ['r', 'Red', '#ff6b5e'],
-  ['g', 'Green', '#6fcf76'],
-  ['b', 'Blue', '#6ea8ff'],
+  ['y', 'All', '#dcdce0'],
+  ['r', 'Red', RGB[0]],
+  ['g', 'Green', RGB[1]],
+  ['b', 'Blue', RGB[2]],
 ] as const;
+type Channel = (typeof CHANNELS)[number][0];
 
-export function Curves({ grade, edit }: GradeEditor) {
-  const [channel, setChannel] = useState<'y' | 'r' | 'g' | 'b'>('y');
+const straight = (): CurvePoint[] => [[0, 0], [1, 1]];
+const isStraight = (points: CurvePoint[]) => JSON.stringify(points) === '[[0,0],[1,1]]';
+
+let reader: CanvasRenderingContext2D | null = null;
+
+/** Tones reaching this curve: the picture with everything that runs before it. */
+function histogram(picture: Picture, effects: Effect[] | undefined, grade: Grade, channel: Channel) {
+  if (!reader) {
+    const canvas = Object.assign(document.createElement('canvas'), SHOT);
+    reader = canvas.getContext('2d', { willReadFrequently: true })!;
+  }
+  const curves = { y: channel === 'y' ? straight() : grade.curves.y, r: straight(), g: straight(), b: straight() };
+  paint(reader, picture, effects, { ...grade, curves });
+  const { data } = reader.getImageData(0, 0, SHOT.width, SHOT.height);
+  const bins = new Uint32Array(64);
+  const channels = channel === 'y' ? [0, 1, 2] : ['rgb'.indexOf(channel)];
+  for (let i = 0; i < data.length; i += 4) for (const c of channels) bins[data[i + c] >> 2]++;
+  // Letterbox bars and flat colours would hide everything else.
+  const top = [...bins].sort((a, b) => b - a)[3] || 1;
+  return `M0 100${Array.from(bins, (n, i) => `L${((i + 0.5) / 64) * 100} ${100 - Math.min(1, n / top) * 90}`).join('')}L100 100Z`;
+}
+
+interface CurvesProps extends GradeEditor {
+  /** Shown at the left of the title strip. */
+  title?: ReactNode;
+  picture: Picture | null;
+  effects?: Effect[];
+}
+
+export function Curves({ grade, edit, title, picture, effects }: CurvesProps) {
+  const [channel, setChannel] = useState<Channel>('y');
+  const [showTones, setShowTones] = useState(true);
   const { begin, end, apply } = useGesture();
   const points = grade.curves[channel];
   const color = CHANNELS.find(([id]) => id === channel)![2];
   const update = (next: CurvePoint[]) => edit({ curves: { ...grade.curves, [channel]: next } });
   const path = Array.from(sampleCurve(points, 65), (y, i) => `${i ? 'L' : 'M'}${(i / 64) * 100} ${(1 - y) * 100}`).join('');
+  const tones = useMemo(
+    () => (picture && showTones ? histogram(picture, effects, grade, channel) : undefined),
+    [picture, showTones, effects, grade, channel],
+  );
 
   const press = (e: PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
@@ -206,44 +288,63 @@ export function Curves({ grade, edit }: GradeEditor) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-3">
-      <div className="flex items-center gap-1">
-        {CHANNELS.map(([id, name, tint]) => (
-          <button
-            key={id}
-            aria-pressed={channel === id}
-            onClick={() => setChannel(id)}
-            className={`rounded-sm px-2 py-0.5 ${channel === id ? 'bg-raised' : ''}`}
-            style={{ color: tint }}
-          >
-            {name}
-          </button>
-        ))}
-        <button className="ml-auto text-xs text-dim hover:text-bright" onClick={() => apply(update([[0, 0], [1, 1]]))}>
-          Reset
-        </button>
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="panel-title pr-1.5">
+        {title}
+        <span className="ml-auto flex items-center gap-0.5">
+          {CHANNELS.map(([id, name, tint]) => (
+            <button
+              key={id}
+              aria-label={`${name} curve`}
+              aria-pressed={channel === id}
+              title={`${name} curve`}
+              onClick={() => setChannel(id)}
+              className={`relative h-5 min-w-6 rounded-xs px-1 text-[11px] font-semibold ${channel === id ? 'bg-raised' : 'hover:bg-panel'}`}
+              style={{ color: tint }}
+            >
+              {id === 'y' ? 'All' : name[0]}
+              {!isStraight(grade.curves[id]) && <span className="absolute inset-x-1.5 bottom-px h-px bg-current" />}
+            </button>
+          ))}
+          <span className={showTones ? 'text-bright [&>button]:text-bright' : ''}>
+            <Mini
+              label={showTones ? 'Hide histogram' : 'Show histogram'}
+              d="M2.500 13.500V10M5.300 13.500V6M8 13.500V3M10.700 13.500V7.500M13.500 13.500V11"
+              onClick={() => setShowTones(!showTones)}
+            />
+          </span>
+          <Reset
+            label={`${CHANNELS.find(([id]) => id === channel)![1].toLowerCase()} curve`}
+            disabled={isStraight(points)}
+            onClick={() => apply(update(straight()))}
+          />
+        </span>
       </div>
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={`${channel} curve. Click to add a point, drag to move it, double-click to remove it.`}
-        className="min-h-0 w-full flex-1 cursor-crosshair touch-none border border-black bg-well"
-        onPointerDown={press}
-        onDoubleClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const x = (e.clientX - rect.left) / rect.width;
-          const i = points.findIndex(([px], k) => k > 0 && k < points.length - 1 && Math.abs(px - x) < 0.06);
-          if (i > 0) apply(update(points.filter((_, k) => k !== i)));
-        }}
-      >
-        <path d="M25 0V100M50 0V100M75 0V100M0 25H100M0 50H100M0 75H100M0 100L100 0" stroke="#33333a" fill="none" vectorEffect="non-scaling-stroke" />
-        <path d={path} stroke={color} strokeWidth="1.500" fill="none" vectorEffect="non-scaling-stroke" />
-        {points.map(([x, y], i) => (
-          // A zero-length round line stays circular when the box is stretched.
-          <path key={i} d={`M${x * 100} ${(1 - y) * 100}h0`} stroke={color} strokeWidth="9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-        ))}
-      </svg>
+      <div className="flex min-h-0 flex-1 bg-panel p-2.5">
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`${CHANNELS.find(([id]) => id === channel)![1]} curve. Click to add a point, drag to move it, double-click to remove it.`}
+          className="min-h-0 w-full cursor-crosshair touch-none overflow-visible bg-well outline-1 outline-black"
+          onPointerDown={press}
+          onDoubleClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = (e.clientX - rect.left) / rect.width;
+            const i = points.findIndex(([px], k) => k > 0 && k < points.length - 1 && Math.abs(px - x) < 0.06);
+            if (i > 0) apply(update(points.filter((_, k) => k !== i)));
+          }}
+        >
+          {tones && <path d={tones} fill={color} opacity="0.160" />}
+          <path d="M25 0V100M50 0V100M75 0V100M0 25H100M0 50H100M0 75H100" stroke="#34343b" fill="none" vectorEffect="non-scaling-stroke" />
+          <path d="M0 100L100 0" stroke="#4a4a53" strokeDasharray="3 3" fill="none" vectorEffect="non-scaling-stroke" />
+          <path d={path} stroke={color} strokeWidth="1.500" fill="none" vectorEffect="non-scaling-stroke" />
+          {points.map(([x, y], i) => (
+            // A zero-length round line stays circular when the box is stretched.
+            <path key={i} d={`M${x * 100} ${(1 - y) * 100}h0`} stroke={color} strokeWidth="7" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }
@@ -252,8 +353,8 @@ export function Curves({ grade, edit }: GradeEditor) {
 
 const SCOPES = ['Parade', 'Waveform', 'Vectorscope', 'Histogram'] as const;
 type Scope = (typeof SCOPES)[number];
-const W = 192;
-const H = 108;
+const W = 256;
+const H = 144;
 
 function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8ClampedArray) {
   const { width, height } = ctx.canvas;
@@ -277,7 +378,7 @@ function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8Cla
       plot(third + column * third, y(g), 12, 70, 12);
       plot(2 * third + column * third, y(b), 20, 30, 90);
     } else if (scope === 'Waveform') {
-      plot(column * width, y(0.2126 * r + 0.7152 * g + 0.0722 * b), 45, 50, 45);
+      plot(column * width, y(0.2126 * r + 0.7152 * g + 0.0722 * b), 40, 40, 40);
     } else if (scope === 'Vectorscope') {
       const u = (-0.1146 * r - 0.3854 * g + 0.5 * b) / 255;
       const v = (0.5 * r - 0.4542 * g - 0.0458 * b) / 255;
@@ -290,22 +391,6 @@ function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8Cla
     }
   }
   ctx.putImageData(image, 0, 0);
-  ctx.strokeStyle = 'rgba(255,255,255,.14)';
-  ctx.beginPath();
-  if (scope === 'Vectorscope') {
-    const r = Math.min(width, height) / 2 - 1;
-    ctx.arc(width / 2, height / 2, r, 0, 7);
-    ctx.moveTo(width / 2 - r, height / 2);
-    ctx.lineTo(width / 2 + r, height / 2);
-    ctx.moveTo(width / 2, height / 2 - r);
-    ctx.lineTo(width / 2, height / 2 + r);
-  } else {
-    for (let i = 1; i < 4; i++) {
-      ctx.moveTo(0, (height * i) / 4);
-      ctx.lineTo(width, (height * i) / 4);
-    }
-  }
-  ctx.stroke();
   if (scope !== 'Histogram') return;
   ctx.globalCompositeOperation = 'lighter';
   bins.forEach((bin, c) => {
@@ -320,14 +405,33 @@ function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8Cla
   ctx.globalCompositeOperation = 'source-over';
 }
 
-export function Scopes() {
+const LEVELS = [255, 192, 128, 64, 0];
+/** Where the 75% primaries and their opposites land on the vectorscope. */
+const TARGETS = ([['R', 1, 0, 0], ['Y', 1, 1, 0], ['G', 0, 1, 0], ['C', 0, 1, 1], ['B', 0, 0, 1], ['M', 1, 0, 1]] as const).map(
+  ([name, r, g, b]) => ({
+    name,
+    x: 50 + 75 * (-0.1146 * r - 0.3854 * g + 0.5 * b),
+    y: 50 - 75 * (0.5 * r - 0.4542 * g - 0.0458 * b),
+  }),
+);
+
+export type OnPicture = (fn: (canvas: HTMLCanvasElement) => void) => () => void;
+
+const viewer: OnPicture = (fn) => {
+  const off = player.onDraw(fn);
+  player.invalidate();
+  return off;
+};
+
+/** Measures the viewer, or any other picture that reports when it is drawn. */
+export function Scopes({ title, source = viewer }: { title?: ReactNode; source?: OnPicture }) {
   const [scope, setScope] = useState<Scope>('Parade');
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
     const ctx = ref.current!.getContext('2d')!;
     let last = 0;
-    const off = player.onDraw((canvas) => {
+    return source((canvas) => {
       // While playing, a few updates a second are enough to read.
       const now = performance.now();
       if (editor().playing && now - last < 90) return;
@@ -335,32 +439,87 @@ export function Scopes() {
       small.drawImage(canvas, 0, 0, W, H);
       drawScope(ctx, scope, small.getImageData(0, 0, W, H).data);
     });
-    player.invalidate();
-    return off;
-  }, [scope]);
+  }, [scope, source]);
+
+  const vector = scope === 'Vectorscope';
+  const tones = scope === 'Histogram';
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-3">
-      <select aria-label="Scope" className="field self-start" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
-        {SCOPES.map((s) => (
-          <option key={s}>{s}</option>
-        ))}
-      </select>
-      <canvas ref={ref} width={384} height={216} className="min-h-0 w-full flex-1 border border-black bg-black" />
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="panel-title pr-1.5">
+        {title}
+        <select aria-label="Scope" className="field ml-auto h-5.5!" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+          {SCOPES.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </div>
+      <div className={`relative min-h-0 flex-1 bg-panel p-2.5 ${vector ? '' : tones ? 'pb-6' : 'pl-8.5'}`}>
+        <div className="relative h-full w-full bg-black outline-1 outline-black">
+          <canvas
+            ref={ref}
+            // Sized to the samples, so that no gaps appear between columns.
+            width={{ Parade: 384, Waveform: 256, Vectorscope: 160, Histogram: 256 }[scope]}
+            height={vector ? 160 : 256}
+            className={`absolute inset-0 h-full w-full ${vector ? 'object-contain' : ''}`}
+          />
+          {vector ? (
+            <svg viewBox="0 0 100 100" aria-hidden="true" className="absolute inset-0 h-full w-full">
+              <path d="M1 50H99M50 1V99M1 50a49 49 0 0 1 98 0a49 49 0 0 1-98 0" fill="none" stroke="#fff" strokeOpacity=".22" vectorEffect="non-scaling-stroke" />
+              {TARGETS.map(({ name, x, y }) => (
+                <g key={name}>
+                  <path d={`M${x - 2} ${y - 2}h4v4h-4z`} fill="none" stroke="#fff" strokeOpacity=".5" vectorEffect="non-scaling-stroke" />
+                  <text x={x + 3.5} y={y + 1.5} fontSize="5" fill="#b4b4ba">{name}</text>
+                </g>
+              ))}
+            </svg>
+          ) : (
+            LEVELS.map((level, i) =>
+              tones ? (
+                <span key={level} className="pointer-events-none absolute inset-y-0 border-l border-white/15" style={{ left: `${100 - i * 25}%` }}>
+                  <span className={`absolute top-full pt-0.5 text-[10px] tabular-nums ${i === 0 ? 'right-0' : i === 4 ? 'left-0' : '-translate-x-1/2'}`}>{level}</span>
+                </span>
+              ) : (
+                <span key={level} className="pointer-events-none absolute inset-x-0 border-t border-white/15" style={{ top: `${i * 25}%` }}>
+                  <span className="absolute right-full -translate-y-1/2 pr-1.5 text-[10px] leading-none tabular-nums">{level}</span>
+                </span>
+              ),
+            )
+          )}
+          {scope === 'Parade' && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/3 w-1/3 border-x border-white/15" />}
+        </div>
+      </div>
     </div>
   );
 }
 
+const Fold = ({ title, open, onToggle }: { title: string; open: boolean; onToggle(): void }) => (
+  <h3 className="-ml-0.5 font-semibold"><button aria-expanded={open} onClick={onToggle}>{title}</button></h3>
+);
+
 /** All grading controls in one column, for the Photo page. */
-export function GradePanel(props: GradeEditor) {
+export function GradePanel({ picture, source, ...props }: GradeEditor & { picture: Picture | null; source: OnPicture }) {
+  const { grade, edit } = props;
+  const wheels = [grade.lift, grade.gamma, grade.gain, grade.offset];
+  const { lift, gamma, gain, offset } = NEUTRAL;
+  const [scopes, setScopes] = useState(true);
+  const [curves, setCurves] = useState(true);
   return (
     <>
-      <Section title="Adjust"><Adjustments {...props} /></Section>
-      <Section title="Color balance"><Wheels {...props} /></Section>
-      <Section title="Curves"><div className="h-60"><Curves {...props} /></div></Section>
-      <Section title="Looks"><Looks {...props} /></Section>
-      <div className="flex justify-end p-2">
-        <Tool icon="trash" label="Reset all adjustments" onClick={() => editor().commit(props.edit(neutralGrade()))} />
+      <div className={`overflow-hidden border-b border-line ${scopes ? 'h-44' : 'h-7.5'}`}>
+        <Scopes title={<Fold title="Scopes" open={scopes} onToggle={() => setScopes(!scopes)} />} source={source} />
       </div>
+      <Section title="Adjust"><Adjustments {...props} /></Section>
+      <Section
+        title="Color wheels"
+        actions={<Reset label="color wheels" disabled={wheels.flat().every((v) => !v)} onClick={() => editor().commit(edit({ lift, gamma, gain, offset }))} />}
+      >
+        <Wheels stacked {...props} />
+      </Section>
+      <div className={`overflow-hidden border-b border-line ${curves ? 'h-64' : 'h-7.5'}`}>
+        <Curves title={<Fold title="Curves" open={curves} onToggle={() => setCurves(!curves)} />} picture={picture} {...props} />
+      </div>
+      <Section title="Looks"><Looks picture={picture} {...props} /></Section>
+      <Section title="Saved grades" actions={<SaveGrade grade={grade} />}><SavedGrades picture={picture} {...props} /></Section>
     </>
   );
 }
