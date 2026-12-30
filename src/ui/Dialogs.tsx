@@ -2,6 +2,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { editor, useEditor } from '../state/store';
 import { ExportDialog } from './ExportDialog';
 import { ShapeSelect } from './Preview';
+import { SpeakDialog } from './SpeakDialog';
+import { TranscribeDialog } from './TranscribeDialog';
 
 function Dialog({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -84,6 +86,8 @@ const SHORTCUTS: [group: string, keys: [action: string, keys: string[]][]][] = [
 export function Dialogs() {
   const dialog = useEditor((s) => s.dialog);
   if (dialog === 'export') return <ExportDialog />;
+  if (dialog === 'transcribe') return <TranscribeDialog />;
+  if (dialog === 'speak') return <SpeakDialog />;
   if (dialog === 'settings') return <SettingsDialog />;
   if (dialog !== 'shortcuts') return null;
   return (

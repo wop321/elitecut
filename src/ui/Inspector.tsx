@@ -4,11 +4,13 @@ import { player } from '../engine/player';
 import { clipDuration, clipEnd, clipTransform, findAsset, findClip, setTransform, updateClips } from '../model/ops';
 import { EFFECTS } from '../model/look';
 import type { Asset, Clip, Effect, Project, TextStyle, Transform, TransitionType } from '../model/types';
+import { useMaskSession } from '../state/maskSession';
 import { editor, useEditor } from '../state/store';
 import { NumberBox, Reset, Row, Section, Slider, useGesture } from './fields';
 import { timecode } from './format';
 import { Icon, type IconName } from './Icon';
 import { TransitionArt } from './LibraryArt';
+import { MaskControls } from './SmartMask';
 
 const FONTS = [
   ['Segoe UI, system-ui, sans-serif', 'Sans'],
@@ -235,6 +237,7 @@ function AudioTab({ clip, edit }: { clip: Clip; edit: EditClip }) {
 function EffectsTab({ clip }: { clip: Clip }) {
   return (
     <>
+      <MaskControls clip={clip} />
       {clip.effects?.map((e) => <EffectControls key={e.id} clip={clip} effect={e} />)}
       <div className="flex items-center justify-between gap-2 px-2.5 py-2">
         <span className="text-dim">{clip.effects?.length ? '' : 'No effects on this clip'}</span>
@@ -351,7 +354,8 @@ function ClipInspector({ clip, visual, tab, onTab }: { clip: Clip; visual: boole
     transition: visual,
     file: !!asset,
   };
-  const current = applies[tab] ? tab : visual ? 'video' : applies.audio ? 'audio' : 'file';
+  const masking = useMaskSession((s) => s.clipId === clip.id);
+  const current = masking ? 'effects' : applies[tab] ? tab : visual ? 'video' : applies.audio ? 'audio' : 'file';
   const name = asset?.name ?? clip.text?.content.split('\n')[0];
   return (
     <>

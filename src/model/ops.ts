@@ -328,7 +328,7 @@ export function editAsset(
   return insertAsset(grown, asset, at, added.id, range);
 }
 
-const defaultTransform = () => ({ x: 0, y: 0, scale: 1, opacity: 1 });
+export const defaultTransform = () => ({ x: 0, y: 0, scale: 1, opacity: 1 });
 
 /** Part of an asset to use, from the source viewer's in and out points. */
 export interface SourceRange {
@@ -361,6 +361,17 @@ export function insertAsset(
     ...(asset.grade && { grade: asset.grade }),
   };
   return { project: place(project, [{ clip, trackId: track.id }], 0), clipId: clip.id };
+}
+
+/** Adds an asset at exactly `at`, on the lowest track with room there, or a new one. */
+export function insertBeside(p: Project, asset: Asset, at: Us) {
+  const kind: TrackKind = asset.kind === 'audio' ? 'audio' : 'video';
+  const end = at + (asset.duration || STILL_DURATION);
+  const free = p.tracks.findLast(
+    (t) => t.kind === kind && t.clips.every((c) => !overlaps(at, end, c.start, clipEnd(c))),
+  );
+  const project = free ? p : addTrack(p, kind);
+  return insertAsset(project, asset, at, (free ?? project.tracks.find((t) => !p.tracks.includes(t))!).id);
 }
 
 export const defaultText = (): TextStyle => ({

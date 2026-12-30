@@ -67,6 +67,46 @@ void main() {
   color = vec4(c * t.a, t.a);
 }`;
 
+/** Cuts a layer out with its mask, or shows its effects only inside it. */
+export const MASK = `#version 300 es
+precision highp float;
+uniform sampler2D uTexture;
+uniform sampler2D uOriginal;
+uniform sampler2D uMaskA, uMaskB;
+uniform vec4 uBoxA, uBoxB, uBox; // left, top, right, bottom
+uniform float uMix;
+uniform bool uCutout;
+uniform bool uInvert;
+uniform float uGrow;
+uniform vec2 uFeather;           // fraction of the picture
+in vec2 vUv;
+out vec4 color;
+
+// How sure the tracker is: over 0 is inside.
+float sure(vec2 uv) {
+  vec2 q = (uv - uBox.xy) / max(uBox.zw - uBox.xy, 1e-4);
+  float a = texture(uMaskA, mix(uBoxA.xy, uBoxA.zw, q)).r;
+  float b = texture(uMaskB, mix(uBoxB.xy, uBoxB.zw, q)).r;
+  return (mix(a, b, uMix) * 255.0 - 128.0) / 8.0 + uGrow;
+}
+
+void main() {
+  float s = sure(vUv);
+  float edge = max(0.5, fwidth(s) * 0.7);
+  float m = smoothstep(-edge, edge, s);
+  if (uFeather.y > 0.0) {
+    // Points on a spiral cover the circle evenly.
+    for (int i = 1; i < 24; i++) {
+      float r = sqrt(float(i) / 24.0), t = float(i) * 2.39996;
+      m += smoothstep(-edge, edge, sure(vUv + vec2(cos(t), sin(t)) * r * uFeather));
+    }
+    m /= 24.0;
+  }
+  if (uInvert) m = 1.0 - m;
+  vec4 c = texture(uTexture, vUv);
+  color = uCutout ? c * m : mix(texture(uOriginal, vUv), c, m);
+}`;
+
 /** Order matches the uMode numbers used by the compositor. */
 export const EFFECT = `#version 300 es
 precision highp float;

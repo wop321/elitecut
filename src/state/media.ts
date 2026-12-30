@@ -3,7 +3,7 @@ import { MediaPool } from '../engine/mediaPool';
 import { player } from '../engine/player';
 import { createProject, newId, projectDuration, removeAsset } from '../model/ops';
 import type { Asset } from '../model/types';
-import { cleanMedia, deleteMedia, loadMedia, loadProject, saveMedia, saveProject } from '../persist/storage';
+import { cleanMedia, deleteMedia, loadMasks, loadMedia, loadProject, saveMedia, saveProject } from '../persist/storage';
 import { editor, useEditor } from './store';
 
 const notify = (notice: string) => editor().set({ notice });
@@ -127,7 +127,10 @@ export async function startPersistence() {
           buildVisuals(player.pool, asset);
         } else missing.push(asset.id);
       }
+      const maskIds = project.tracks.flatMap((t) => t.clips.flatMap((c) => c.mask?.id ?? []));
+      const lostMasks = await loadMasks(new Set(maskIds)).catch(() => maskIds.length);
       editor().set({ project, missing });
+      if (lostMasks) notify('Some Smart Masks could not be loaded. Track those clips again.');
       if (missing.length) {
         notify(`${missing.length} media file(s) are missing. Import them again to relink them.`);
       }

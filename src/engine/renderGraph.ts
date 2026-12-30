@@ -20,7 +20,7 @@ export interface Layer {
 export function isUntouched(l: Layer): boolean {
   const { x, y, scale } = l.transform;
   const plain = !x && !y && scale === 1 && l.opacity === 1 && l.brightness === 1 && l.wipe === 1;
-  return plain && !l.clip.effects?.some((e) => e.enabled) && isNeutral(l.clip.grade);
+  return plain && l.clip.mask?.use !== 'cutout' && !l.clip.effects?.some((e) => e.enabled) && isNeutral(l.clip.grade);
 }
 
 /** A transition can never outlast the clip it introduces. */

@@ -1,6 +1,7 @@
 import { projectDuration } from '../../model/ops';
 import type { Project, Us } from '../../model/types';
 import { audioSegments, mixAudio } from '../audio';
+import { masks } from '../masks';
 import type { MediaPool } from '../mediaPool';
 import type { ExportQuality, FromWorker, ToWorker, VideoFormat } from './protocol';
 
@@ -74,6 +75,7 @@ export function exportProject(pool: MediaPool, project: Project, options: Export
       type: 'start',
       project,
       files,
+      masks: [...masks].filter(([id]) => project.tracks.some((t) => t.clips.some((c) => c.mask?.id === id))),
       ...exportSize(project, options.resolution),
       audioFrames,
       range,

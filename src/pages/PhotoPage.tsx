@@ -98,7 +98,7 @@ function Photo({ asset, compare, tools }: { asset: Asset; compare: boolean; tool
           <button className={SAVE} onClick={() => save('image/jpeg')}>Save JPEG</button>
         </span>
       </div>
-      <div className="flex min-h-0 flex-1 bg-[#19191b] p-3">
+      <div className="flex min-h-0 flex-1 bg-[#141416] p-3">
         <div ref={host} className="relative min-w-0 flex-1">
           {failed && <p className="absolute inset-0 z-10 grid place-items-center text-alert">This photo cannot be opened.</p>}
           {compare && !failed && <span className="absolute top-0 left-0 z-10 bg-black/75 px-1.5 text-[11px] text-bright">Original</span>}
@@ -164,7 +164,7 @@ export function PhotoPage() {
         ) : (
           <>
             <h2 className="panel-title">Photos</h2>
-            <div className="grid flex-1 place-content-center justify-items-center gap-3 bg-[#19191b]">
+            <div className="grid flex-1 place-content-center justify-items-center gap-3 bg-[#141416]">
               <span>No photos in this project</span>
               <button className={SAVE} onClick={pickFiles}>Import photos</button>
             </div>

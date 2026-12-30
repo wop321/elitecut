@@ -20,7 +20,7 @@ function EditorPage({ edit }: { edit: boolean }) {
     'auto',
   ].filter(Boolean);
   return (
-    <div className={`${ROWS} ${edit ? 'grid-rows-[minmax(0,51fr)_minmax(0,49fr)]' : 'grid-rows-[minmax(0,47fr)_minmax(0,53fr)]'}`}>
+    <div className={`${ROWS} ${edit ? 'grid-rows-[minmax(0,51fr)_minmax(0,49fr)]' : 'grid-rows-[minmax(0,45fr)_minmax(0,55fr)]'}`}>
       <div className="grid min-h-0 gap-px bg-line" style={{ gridTemplateColumns: columns.join(' ') }}>
         {browser && <Browser />}
         {edit && <SourceViewer />}

@@ -9,6 +9,7 @@ import { Section } from '../ui/fields';
 import { timecode } from '../ui/format';
 import { EffectControls } from '../ui/Inspector';
 import { Preview } from '../ui/Preview';
+import { MaskControls } from '../ui/SmartMask';
 import { useTarget } from '../ui/useTarget';
 import { Facts } from './Facts';
 import { NodeGraph } from './NodeGraph';
@@ -115,6 +116,7 @@ function NodeInspector({ clip, node }: { clip: Clip; node: string }) {
         {index >= 0 && <span className="text-[11px] text-ink tabular-nums">Effect {index + 1} of {effects.length}</span>}
       </h2>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <MaskControls clip={clip} />
         {index >= 0 && <EffectControls key={node} clip={clip} effect={effects[index]} />}
         {node === 'source' && <SourceInfo clip={clip} />}
         {node === 'output' && <OutputInfo clip={clip} />}
@@ -150,7 +152,7 @@ export function FusionPage() {
         {clip ? (
           <NodeGraph key={clip.id} clip={clip} selected={node} onSelect={select} />
         ) : (
-          <p className="grid place-items-center bg-[#1c1c1f] text-dim">No clip at the playhead</p>
+          <p className="grid place-items-center bg-[#171719] text-dim">No clip at the playhead</p>
         )}
         <ClipStrip current={clip} />
       </div>

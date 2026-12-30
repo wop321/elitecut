@@ -16,6 +16,7 @@ import {
 import { frameTime } from '../../model/ops';
 import { Compositor, type DrawItem } from '../compositor';
 import { FrameStream, imageFrame } from '../frames';
+import { masks } from '../masks';
 import { MediaPool } from '../mediaPool';
 import { layersAt } from '../renderGraph';
 import type { ExportRequest, FromWorker, ToWorker } from './protocol';
@@ -186,6 +187,7 @@ async function start(req: ExportRequest) {
   const { fps } = project.settings;
   const pool = new MediaPool();
   for (const [id, file] of req.files) pool.add(id, file);
+  for (const [id, track] of req.masks) masks.set(id, track);
 
   const hardware = await canEncodeVideo(format, {
     width,

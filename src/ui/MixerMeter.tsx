@@ -156,7 +156,7 @@ export function LevelMeter({ trackId, taper = meterTaper, bar, history = false, 
     for (const i of [0, 1]) drawBar(ctx, i * (thick + 1), thick, height, r.shown[i], r.peak[i], taper);
     const left = thick * 2 + 6;
     if (!history || width - left < 16) return;
-    ctx.fillStyle = '#26262b';
+    ctx.fillStyle = '#222226';
     for (const db of [0, -10, -20, -30, -40]) ctx.fillRect(left, Math.round(height * (1 - taper(db))), width - left, 1);
     const from = Math.max(left, width - r.history.length);
     for (let x = from; x < width; x++) {

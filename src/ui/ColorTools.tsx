@@ -88,7 +88,7 @@ function ColorWheel({ name, value, range, size, onEdit }: {
           className="relative aspect-square w-[min(100cqw,100cqh)] cursor-crosshair touch-none rounded-full p-[3px]"
           style={{ background: 'conic-gradient(from -20deg, #b5483f, #a4469c, #4a62c0, #3f9aa4, #459a4f, #a69a3d, #b5483f)' }}
         >
-          <div className="h-full w-full rounded-full border border-black bg-[radial-gradient(#2c2c31,#1c1c1f)]" />
+          <div className="h-full w-full rounded-full border border-black bg-[radial-gradient(#2c2c31,#171719)]" />
           <svg viewBox="0 0 100 100" aria-hidden="true" className="pointer-events-none absolute inset-0">
             <path d="M4 50H96M50 4V96" stroke="#45454d" strokeWidth="1" vectorEffect="non-scaling-stroke" />
             <path d={`M50 50L${50 + (x / rim) * 47} ${50 + (y / rim) * 47}`} stroke="#8d8d95" vectorEffect="non-scaling-stroke" />

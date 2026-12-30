@@ -73,8 +73,8 @@ export function Eq({ name, value = FLAT, onEdit }: EqProps) {
         role="img"
         aria-label={`${name} EQ curve, 20 Hz to 20 kHz`}
       >
-        <path d={[100, 1000, 10000].map((hz) => `M${xOf(hz)} 0V${HEIGHT}`).join('')} stroke="#29292f" />
-        <path d={[12, -12].map((db) => `M0 ${yOf(db)}H${WIDTH}`).join('')} stroke="#29292f" />
+        <path d={[100, 1000, 10000].map((hz) => `M${xOf(hz)} 0V${HEIGHT}`).join('')} stroke="#26262b" />
+        <path d={[12, -12].map((db) => `M0 ${yOf(db)}H${WIDTH}`).join('')} stroke="#26262b" />
         <path d={`M0 ${yOf(0)}H${WIDTH}`} stroke="#3f3f47" />
         <path d={`M0 ${yOf(0)}L${curve}L${WIDTH} ${yOf(0)}`} fill="#c4c4ca" fillOpacity="0.16" />
         <path d={`M${curve}`} fill="none" stroke={flat ? '#74747c' : '#e4e4e8'} strokeWidth="1.500" />

@@ -104,6 +104,20 @@ export interface Marker {
   time: Us;
 }
 
+/** Follows one subject through a clip. The tracked outlines are stored apart from the project. */
+export interface Mask {
+  /** Names the stored outlines. Parts of a split clip share them. */
+  id: string;
+  /** Cut the subject out, or keep effects and color to the subject. */
+  use: 'cutout' | 'limit';
+  /** Everything but the subject. */
+  invert: boolean;
+  /** 0 to 100. */
+  soft: number;
+  /** -100 to 100. */
+  grow: number;
+}
+
 export interface Clip {
   id: string;
   assetId?: string;
@@ -119,6 +133,7 @@ export interface Clip {
   grade?: Grade;
   /** Applied in order, before the grade. */
   effects?: Effect[];
+  mask?: Mask;
   /** Sorted by time. When present, these override `transform`. */
   keyframes?: Keyframe[];
 }

@@ -1,4 +1,5 @@
 import type { Project, Us } from '../../model/types';
+import type { MaskTrack } from '../masks';
 
 export type VideoFormat = 'avc' | 'hevc' | 'av1' | 'vp9';
 export type ExportQuality = 'low' | 'medium' | 'high';
@@ -7,6 +8,7 @@ export interface ExportRequest {
   type: 'start';
   project: Project;
   files: [assetId: string, file: File][];
+  masks: [maskId: string, track: MaskTrack][];
   width: number;
   height: number;
   range: { start: Us; end: Us };

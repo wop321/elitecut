@@ -1,3 +1,4 @@
+import { masks, packMask, unpackMask, type MaskTrack } from '../engine/masks';
 import type { Project } from '../model/types';
 
 const DB = 'elitecut';
@@ -35,8 +36,9 @@ export const saveProject = (p: Project) => run('readwrite', (s) => s.put(p, KEY)
 export const loadProject = () => run<Project | undefined>('readonly', (s) => s.get(KEY));
 
 // Media is copied to the browser's private file system so projects survive a reload.
-const mediaDir = async () =>
-  (await navigator.storage.getDirectory()).getDirectoryHandle('media', { create: true });
+const folder = async (name: string) =>
+  (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true });
+const mediaDir = () => folder('media');
 
 export async function saveMedia(assetId: string, file: File) {
   const handle = await (await mediaDir()).getFileHandle(assetId, { create: true });
@@ -67,4 +69,26 @@ export async function deleteMedia(assetId: string) {
 export async function cleanMedia(keep: ReadonlySet<string>) {
   const dir = await mediaDir();
   for await (const name of dir.keys()) if (!keep.has(name)) await deleteMedia(name);
+}
+
+export async function saveMask(maskId: string, track: MaskTrack) {
+  const data = await packMask(track);
+  const writable = await (await (await folder('masks')).getFileHandle(maskId, { create: true })).createWritable();
+  await writable.write(data);
+  await writable.close();
+}
+
+/** Loads the masks a project uses, and removes the others. Returns how many are missing. */
+export async function loadMasks(ids: ReadonlySet<string>): Promise<number> {
+  const dir = await folder('masks');
+  for await (const name of dir.keys()) if (!ids.has(name)) await dir.removeEntry(name).catch(() => {});
+  let missing = 0;
+  for (const id of ids) {
+    try {
+      masks.set(id, await unpackMask(await (await dir.getFileHandle(id)).getFile()));
+    } catch {
+      missing++;
+    }
+  }
+  return missing;
 }

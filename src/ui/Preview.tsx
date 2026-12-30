@@ -6,6 +6,7 @@ import { grabStill, markRange, toggleMarker } from '../app/actions';
 import { editor, useEditor } from '../state/store';
 import { timecode } from './format';
 import { Tool } from './controls';
+import { MaskOverlay } from './SmartMask';
 
 function Timecode({ of }: { of: 'playhead' | 'duration' }) {
   const text = useEditor((s) =>
@@ -213,6 +214,7 @@ export function Preview() {
               <div className="absolute inset-[5.6%] border border-white/40" />
             </div>
           )}
+          <MaskOverlay />
           <div ref={outlineRef} hidden className="pointer-events-none absolute border border-mark" />
         </div>
       </div>

@@ -1,8 +1,9 @@
 import { isNeutral, sampleCurve } from '../model/look';
-import type { Effect, Grade, Wheel } from '../model/types';
+import type { Effect, Grade, Mask, Wheel } from '../model/types';
 import type { Frame } from './frames';
+import { MASK_SIZE, maskAt, maskCells, masks, type MaskTrack } from './masks';
 import type { Layer } from './renderGraph';
-import { DRAW, EFFECT, GRADE, VERTEX } from './shaders';
+import { DRAW, EFFECT, GRADE, MASK, VERTEX } from './shaders';
 import { renderText } from './text';
 
 interface CachedTexture {
@@ -50,6 +51,7 @@ export class Compositor {
   private drawing!: Program;
   private grading!: Program;
   private effect!: Program;
+  private masking!: Program;
   private targets: Target[] = [];
   private textures = new Map<string, CachedTexture>();
   private tick = 0;
@@ -84,6 +86,7 @@ export class Compositor {
     this.drawing = this.build(DRAW);
     this.grading = this.build(GRADE);
     this.effect = this.build(EFFECT);
+    this.masking = this.build(MASK);
     gl.bindVertexArray(gl.createVertexArray());
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 1);
@@ -177,7 +180,40 @@ export class Compositor {
     return t;
   }
 
-  /** Runs a clip's effects and grade. The result is upright. */
+  /** Prepares the mask for a moment in the clip. Its two outlines go to texture units 2 and 3. */
+  private useMask(clipId: string, mask: Mask, track: MaskTrack, time: number, aspect: number) {
+    const { gl } = this;
+    const { program, at } = this.masking;
+    const now = maskAt(track, time);
+    const outline = (index: number) =>
+      // Alternating slots let an outline stay on the GPU while it is in use.
+      this.cached(`${clipId}|mask${index % 2}`, `${mask.id}|${index}`, () => {
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, MASK_SIZE, MASK_SIZE, 0, gl.RED, gl.UNSIGNED_BYTE, maskCells(track, index));
+        return { width: MASK_SIZE, height: MASK_SIZE };
+      }).texture;
+    const [a, b] = [outline(now.a), outline(now.b)];
+    gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, a);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, b);
+    gl.uniform1i(at.uOffscreen, 1);
+    gl.uniform1i(at.uOriginal, 1);
+    gl.uniform1i(at.uMaskA, 2);
+    gl.uniform1i(at.uMaskB, 3);
+    gl.uniform4fv(at.uBoxA, now.boxA);
+    gl.uniform4fv(at.uBoxB, now.boxB);
+    gl.uniform4fv(at.uBox, now.box);
+    gl.uniform1f(at.uMix, now.mix);
+    gl.uniform1i(at.uCutout, mask.use === 'cutout' ? 1 : 0);
+    gl.uniform1i(at.uInvert, mask.invert ? 1 : 0);
+    gl.uniform1f(at.uGrow, mask.grow / 12);
+    const feather = (mask.soft / 100) ** 1.5 * 0.15;
+    gl.uniform2f(at.uFeather, feather / aspect, feather);
+  }
+
+  /** Runs a clip's mask, effects and grade. The result is upright. */
   private process(
     input: WebGLTexture,
     turns: number,
@@ -185,6 +221,7 @@ export class Compositor {
     effects: Effect[],
     grade: Grade | undefined,
     time: number,
+    useMask?: { cutout: boolean; prepare(): void },
   ): WebGLTexture {
     const { gl } = this;
     const width = Math.max(1, Math.min(4096, Math.round(size.width)));
@@ -194,11 +231,13 @@ export class Compositor {
 
     let current = input;
     let currentTurns = turns;
+    /** The clip before its effects, kept when a mask limits them. */
+    let before: WebGLTexture | undefined;
     // A texture being read can never be the one written, nor the glow's original.
     const render = (keep?: WebGLTexture) => {
-      const free = [0, 1, 2].find((i) => {
+      const free = [0, 1, 2, 3].find((i) => {
         const used = this.targets[i]?.texture;
-        return !used || (used !== current && used !== keep);
+        return !used || (used !== current && used !== keep && used !== before);
       })!;
       const out = this.target(free, width, height);
       gl.bindFramebuffer(gl.FRAMEBUFFER, out.buffer);
@@ -208,6 +247,18 @@ export class Compositor {
       current = out.texture;
       currentTurns = 0;
     };
+
+    const maskPass = () => {
+      useMask!.prepare();
+      gl.uniform1i(this.masking.at.uTurns, currentTurns);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, before ?? null);
+      render();
+      // Leaving it bound would clash when it is next written to.
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    };
+    if (useMask?.cutout) maskPass();
 
     const { at, program } = this.effect;
     const pass = (mode: number, a: number[] = [], b: number[] = [], keep?: WebGLTexture) => {
@@ -223,7 +274,8 @@ export class Compositor {
     gl.uniform2f(at.uSize, width, height);
     gl.uniform1f(at.uTime, time);
     // Effects sample around each pixel, so begin from an upright copy.
-    if (effects.length) pass(MODE.copy);
+    if (effects.length || (useMask && !useMask.cutout)) pass(MODE.copy);
+    if (useMask && !useMask.cutout) before = current;
 
     for (const { type, params: p, color } of effects) {
       const n = (key: string) => (p[key] ?? 0) / 100;
@@ -283,6 +335,7 @@ export class Compositor {
       gl.uniform1i(this.grading.at.uTurns, currentTurns);
       render();
     }
+    if (before) maskPass();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return current;
   }
@@ -370,8 +423,15 @@ export class Compositor {
 
       const effects = this.bypass ? [] : (clip.effects?.filter((e) => e.enabled) ?? []);
       const grade = this.bypass || isNeutral(clip.grade) ? undefined : clip.grade;
-      if (effects.length || grade) {
-        texture = this.process(texture, turns, size, effects, grade, layer.sourceTime / 1e6);
+      const { mask } = clip;
+      const track = mask && !this.bypass ? masks.get(mask.id) : undefined;
+      const cutout = mask?.use === 'cutout';
+      const useMask = mask && track?.times.length ? {
+        cutout,
+        prepare: () => this.useMask(clip.id, mask, track, frame?.time ?? layer.sourceTime, size.width / size.height),
+      } : undefined;
+      if (effects.length || grade || (useMask && cutout)) {
+        texture = this.process(texture, turns, size, effects, grade, layer.sourceTime / 1e6, useMask);
         turns = 0;
         gl.viewport(0, 0, W, H);
       }

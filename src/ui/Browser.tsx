@@ -1,15 +1,16 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { ASSET_MIME, addAsset, addEffect, addTitle, editActive, setTransition } from '../app/actions';
+import { ASSET_MIME, targetClip, addAsset, addEffect, addTitle, editActive, setTransition } from '../app/actions';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
 import { EFFECTS } from '../model/look';
 import { findAsset } from '../model/ops';
 import type { Asset, EffectType, TextStyle, TransitionType } from '../model/types';
 import { deleteAsset, importFiles } from '../state/media';
+import { startMask } from '../state/maskSession';
 import { editor, useEditor } from '../state/store';
 import { Group, Tool } from './controls';
 import { clock } from './format';
 import { Icon, type IconName } from './Icon';
-import { EffectArt, TransitionArt } from './LibraryArt';
+import { EffectArt, TransitionArt, MaskArt } from './LibraryArt';
 import { pickFiles } from './MenuBar';
 import { useTarget } from './useTarget';
 
@@ -51,7 +52,7 @@ export function Thumb({ asset }: { asset: Asset }) {
       ref={ref}
       width={256}
       height={144}
-      className={`block aspect-video w-full ${asset.kind === 'audio' ? 'bg-[#1f4335]' : 'bg-black'}`}
+      className={`block aspect-video w-full rounded-[4px] ${asset.kind === 'audio' ? 'bg-[#1f4335]' : 'bg-black'}`}
     />
   );
 }
@@ -90,7 +91,7 @@ function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
       >
         {grid ? (
           <>
-            <span className={`relative block outline-2 ${active ? 'outline-mark' : 'outline-transparent'}`}>
+            <span className={`relative block overflow-hidden rounded-[4px] outline-2 ${active ? 'outline-mark' : 'outline-transparent'}`}>
               <Thumb asset={asset} />
               <span className="absolute bottom-0 left-0 bg-black/70 p-0.5 text-bright">
                 <Icon name={KIND_ICONS[asset.kind]} size={12} />
@@ -317,10 +318,24 @@ export function EditRow() {
   );
 }
 
+function maskTarget() {
+  const { project, selection, playhead, set } = editor();
+  const clip = targetClip(project, selection, playhead);
+  if (!clip?.assetId) {
+    set({ notice: 'Select a video or picture clip, or move the playhead over one, to mask it.' });
+    return;
+  }
+  set({ side: 'inspector' });
+  startMask(clip);
+}
+
 /** One-click effects for the selected clip. */
 export function EffectsShelf() {
   return (
     <Shelf title="Effects" note={<TargetNote />}>
+      <Tile name="Smart Mask" hint="Cut out or treat one person or object" onClick={maskTarget}>
+        <MaskArt />
+      </Tile>
       {(Object.keys(EFFECTS) as EffectType[]).map((type) => (
         <Tile key={type} name={EFFECTS[type].name} hint={`Add ${EFFECTS[type].name}`} onClick={() => addEffect(type)}>
           <EffectArt type={type} />
@@ -332,6 +347,7 @@ export function EffectsShelf() {
 
 export function Browser() {
   const browser = useEditor((s) => s.browser);
+  const content = useEditor((s) => s.project.tracks.some((t) => t.clips.length > 0));
   // These pages have the same tools above their timeline.
   const tools = useEditor((s) => s.page !== 'edit' && s.page !== 'fairlight');
   return (
@@ -352,6 +368,16 @@ export function Browser() {
           {TITLES.map(([name, style, at]) => (
             <TitleCard key={name} {...{ name, style, at }} />
           ))}
+          <button
+            className="btn col-span-full rounded-[3px]"
+            disabled={!content}
+            onClick={() => editor().set({ dialog: 'transcribe' })}
+          >
+            Captions from speech…
+          </button>
+          <button className="btn col-span-full rounded-[3px]" onClick={() => editor().set({ dialog: 'speak' })}>
+            Text to speech…
+          </button>
         </Shelf>
       )}
       {tools && <EditRow />}

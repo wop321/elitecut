@@ -37,6 +37,7 @@ import {
   drawTracks,
   prepare,
   rowHeight,
+  splitTracks,
   timeToX,
   trackAt,
   tracksHeight,
@@ -281,13 +282,14 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
   const allTracks = useEditor((s) => s.project.tracks);
   const visible = (list: readonly Track[]) =>
     audioOnly ? list.filter((t) => t.kind !== 'text') : list;
-  const tracks = visible(allTracks);
+  const halves = splitTracks(visible(allTracks));
   const fixed = mode === 'fixed';
   const bar = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
-  const area = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
-  const body = useRef<HTMLCanvasElement>(null);
+  /** The two halves, each with its own scrolling. */
+  const panes = useRef<(HTMLDivElement | null)[]>([]);
+  const bodies = useRef<(HTMLCanvasElement | null)[]>([]);
   const overview = useRef<HTMLCanvasElement>(null);
   const overviewView = useRef<View>({ width: 0, scroll: 0, zoom: 1 });
   const view = useRef<View>({ width: 0, scroll: -MARGIN, zoom: editor().zoom, tall: audioOnly });
@@ -324,13 +326,19 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
       // The tracks have a scrollbar beside them and the ruler does not.
       ruler.current!.style.width = `${v.width}px`;
       drawRuler(prepare(ruler.current!, v.width, RULER_HEIGHT), v, project, playhead);
-      drawTracks(prepare(body.current!, v.width, tracksHeight(shown, v.tall)), v, {
-        project,
-        tracks: shown,
-        playhead,
-        selection,
-        missing,
-        ...overlay.current,
+      splitTracks(shown).forEach((tracks, i) => {
+        const canvas = bodies.current[i]!;
+        const rows = tracksHeight(tracks, v.tall);
+        const height = Math.max(panes.current[i]!.clientHeight, rows);
+        canvas.style.height = `${height}px`;
+        // Picture tracks stand on the line in the middle.
+        drawTracks(
+          prepare(canvas, v.width, height),
+          v,
+          { project, tracks, playhead, selection, missing, ...overlay.current },
+          i ? 0 : height - rows,
+          height,
+        );
       });
 
       if (!fixed) return;
@@ -352,10 +360,12 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     };
 
     const resize = new ResizeObserver(() => {
-      v.width = area.current!.clientWidth;
+      v.width = bodies.current[0]!.parentElement!.clientWidth;
       redraw.current();
     });
-    resize.observe(area.current!);
+    for (const pane of panes.current) resize.observe(pane!);
+    // Begin with V1 in view, beside the middle line.
+    panes.current[0]!.scrollTop = panes.current[0]!.scrollHeight;
 
     const unsubscribe = useEditor.subscribe(redraw.current);
     const offVisuals = onVisuals(redraw.current);
@@ -375,7 +385,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
         }
       }
     };
-    const canvases = [ruler.current!, body.current!];
+    const canvases = [ruler.current!, ...bodies.current.map((c) => c!)];
     for (const c of canvases) c.addEventListener('wheel', wheel, { passive: false });
     return () => {
       cancelAnimationFrame(frame);
@@ -386,14 +396,24 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     };
   }, [fixed, audioOnly]);
 
-  const local = (e: { clientX: number; clientY: number }) => {
-    const rect = body.current!.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  const xOf = (e: { clientX: number }) => e.clientX - bodies.current[0]!.getBoundingClientRect().left;
+
+  /** The track under the pointer, in whichever half it is over. */
+  const trackUnder = (e: { clientY: number }, all: readonly Track[]): Track | null => {
+    for (const [i, tracks] of splitTracks(visible(all)).entries()) {
+      const pane = panes.current[i]!.getBoundingClientRect();
+      if (e.clientY < pane.top || e.clientY >= pane.bottom) continue;
+      const rect = bodies.current[i]!.getBoundingClientRect();
+      const top = i ? 0 : rect.height - tracksHeight(tracks, audioOnly);
+      return trackAt(tracks, e.clientY - rect.top - top, audioOnly);
+    }
+    return null;
   };
 
-  const hit = (x: number, y: number): Hit | null => {
+  const hit = (e: { clientX: number; clientY: number }): Hit | null => {
     const v = view.current;
-    const track = trackAt(visible(editor().project.tracks), y, audioOnly);
+    const x = xOf(e);
+    const track = trackUnder(e, editor().project.tracks);
     const clip = track?.clips.find((c) => x >= timeToX(c.start, v) && x < timeToX(clipEnd(c), v));
     if (!track || !clip) return null;
     const zone = Math.min(EDGE, ((clipDuration(clip) / 1e6) * v.zoom) / 4);
@@ -421,7 +441,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     if (e.button !== 0) return;
     if (!fixed) {
       const seek = (m: { clientX: number }) => {
-        const t = xToTime(local({ clientX: m.clientX, clientY: 0 }).x, view.current);
+        const t = xToTime(xOf(m), view.current);
         player.seek(snapTo(t, snapPoints(editor().project, [], 0)) ?? t);
       };
       seek(e);
@@ -448,8 +468,8 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
   const press = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     const canvas = e.currentTarget;
-    const from = local(e);
-    const found = hit(from.x, from.y);
+    const from = { x: e.clientX, y: e.clientY };
+    const found = hit(e);
     const { selection, select, playhead } = editor();
     if (!found) {
       select([]);
@@ -460,7 +480,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     const { id } = found.clip;
     if (editor().tool === 'blade') {
       const { project, commit } = editor();
-      const at = quantize(xToTime(from.x, view.current), project.settings.fps);
+      const at = quantize(xToTime(xOf(e), view.current), project.settings.fps);
       commit((p) => splitClips(p, at, [id]));
       return;
     }
@@ -481,8 +501,8 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     });
     let moved = false;
 
-    const move = (x: number, y: number) => {
-      const delta = Math.round(((x - from.x) / view.current.zoom) * 1e6);
+    const move = (m: { clientX: number; clientY: number }) => {
+      const delta = Math.round(((m.clientX - from.x) / view.current.zoom) * 1e6);
       if (found.edge) {
         const at = (found.edge === 'start' ? found.clip.start : clipEnd(found.clip)) + delta;
         const snapped = snapTo(at, points);
@@ -498,7 +518,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
         if (!best || Math.abs(shift - delta) < Math.abs(best.shift - delta)) best = { shift, at };
       }
       overlay.current.guide = best?.at ?? null;
-      const target = trackAt(visible(before.tracks), y, audioOnly)?.id;
+      const target = trackUnder(m, before.tracks)?.id;
       editor().preview(moveClips(before, ids, best?.shift ?? quantize(delta, fps), target));
     };
 
@@ -511,10 +531,9 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
     canvas.setPointerCapture(e.pointerId);
     window.addEventListener('keydown', cancel);
     canvas.onpointermove = (m) => {
-      const p = local(m);
-      if (!moved && Math.hypot(p.x - from.x, p.y - from.y) < 4) return;
+      if (!moved && Math.hypot(m.clientX - from.x, m.clientY - from.y) < 4) return;
       moved = true;
-      move(p.x, p.y);
+      move(m);
     };
     canvas.onlostpointercapture = () => {
       window.removeEventListener('keydown', cancel);
@@ -529,8 +548,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
 
   const hover = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.buttons) return;
-    const { x, y } = local(e);
-    const found = hit(x, y);
+    const found = hit(e);
     const blade = found && editor().tool === 'blade';
     e.currentTarget.style.cursor = blade ? 'crosshair' : found ? (found.edge ? 'ew-resize' : 'default') : 'grab';
   };
@@ -549,11 +567,10 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
   };
 
   const dropPoint = (e: DragEvent) => {
-    const { x, y } = local(e);
     const { project, playhead } = editor();
-    const t = Math.max(0, xToTime(x, view.current));
+    const t = Math.max(0, xToTime(xOf(e), view.current));
     return {
-      trackId: trackAt(visible(project.tracks), y, audioOnly)?.id ?? null,
+      trackId: trackUnder(e, project.tracks)?.id ?? null,
       time: snapTo(t, snapPoints(project, [], playhead)) ?? quantize(t, project.settings.fps),
     };
   };
@@ -613,21 +630,14 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
           onPointerDown={pan}
         />
       </div>
-      <div className="flex min-h-0 flex-1 items-start overflow-x-hidden overflow-y-auto bg-well [scrollbar-gutter:stable]">
-        <div className="shrink-0" style={{ width: SIDE }}>
-          {tracks.map((t) => (
-            <TrackHeader key={t.id} track={t} id={trackId(allTracks, t)} tall={audioOnly} />
-          ))}
-        </div>
-        <div ref={area} className="min-w-0 flex-1">
-          <canvas
-            ref={body}
-            aria-label="Timeline tracks"
-            className="block w-full touch-none"
-            style={{ height: tracksHeight(tracks, audioOnly) }}
-            onPointerDown={press}
-            onPointerMove={hover}
-            onDoubleClick={() => editor().selection.length && editor().set({ side: 'inspector' })}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {halves.map((tracks, i) => (
+          <div
+            key={i}
+            ref={(el) => void (panes.current[i] = el)}
+            role="group"
+            aria-label={i ? 'Text and audio tracks' : 'Video tracks'}
+            className={`flex min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto bg-well [scrollbar-gutter:stable] ${i ? 'items-start border-t-7 border-line' : 'items-start [&>*]:mt-auto'}`}
             onDragOver={(e) => {
               const { types } = e.dataTransfer;
               if (!types.includes(ASSET_MIME) && !types.includes('Files')) return;
@@ -637,8 +647,24 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
             }}
             onDragLeave={() => setDrop(null)}
             onDrop={drop}
-          />
-        </div>
+          >
+            <div className="shrink-0" style={{ width: SIDE }}>
+              {tracks.map((t) => (
+                <TrackHeader key={t.id} track={t} id={trackId(allTracks, t)} tall={audioOnly} />
+              ))}
+            </div>
+            <div className="min-w-0 flex-1">
+              <canvas
+                ref={(el) => void (bodies.current[i] = el)}
+                aria-label={i ? 'Text and audio clips' : 'Video clips'}
+                className="block w-full touch-none"
+                onPointerDown={press}
+                onPointerMove={hover}
+                onDoubleClick={() => editor().selection.length && editor().set({ side: 'inspector' })}
+              />
+            </div>
+          </div>
+        ))}
       </div>
       {!fixed && (
         <div className="flex h-3.5 shrink-0 items-center border-t border-line">

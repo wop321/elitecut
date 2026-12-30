@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { EFFECTS } from '../model/look';
+import { MaskControls } from './SmartMask';
 import { findAsset, updateClips } from '../model/ops';
 import type { Clip } from '../model/types';
 import { editor, useEditor } from '../state/store';
@@ -86,7 +87,7 @@ export function ColorNodes({ clip, picture }: { clip: Clip | null; picture: Pict
       </div>
       <div
         ref={host}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-[#1a1a1d] bg-[radial-gradient(#2b2b31_1px,transparent_1px)] [background-size:12px_12px]"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-[#171719] bg-[radial-gradient(#2b2b31_1px,transparent_1px)] [background-size:12px_12px]"
       >
         {width > 0 && clip && (
           <div className="relative" style={{ height }}>
@@ -128,6 +129,11 @@ export function ColorNodes({ clip, picture }: { clip: Clip | null; picture: Pict
           </div>
         )}
       </div>
+      {clip && (
+        <div className="max-h-3/5 shrink-0 overflow-y-auto border-t border-line bg-panel">
+          <MaskControls key={clip.id} clip={clip} />
+        </div>
+      )}
     </section>
   );
 }

@@ -102,7 +102,7 @@ function Clip({ asset }: { asset: Asset }) {
         <span className="min-w-0 flex-1 truncate" title={asset.name}>{asset.name}</span>
         {!still && <span className="tabular-nums">{timecode(time, fps)}</span>}
       </h2>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-[#19191b]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-[#141416]">
         {missing ? (
           <p className="text-alert">File missing. Import it again to relink it.</p>
         ) : failed ? (
@@ -192,7 +192,7 @@ export function SourceViewer() {
       ) : (
         <>
           <h2 className="panel-title">Source</h2>
-          <p className="grid flex-1 place-items-center bg-[#19191b] p-4 text-center text-dim">Select media in the pool to view it</p>
+          <p className="grid flex-1 place-items-center bg-[#141416] p-4 text-center text-dim">Select media in the pool to view it</p>
         </>
       )}
     </section>

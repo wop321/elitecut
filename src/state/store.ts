@@ -19,7 +19,7 @@ export interface EditorState {
   /** Assets whose files could not be found. */
   missing: string[];
   notice: string | null;
-  dialog: 'export' | 'settings' | 'shortcuts' | null;
+  dialog: 'export' | 'transcribe' | 'speak' | 'settings' | 'shortcuts' | null;
   /** Panel in the top left. */
   browser: 'media' | 'transitions' | 'titles' | 'effects' | null;
   /** Panel in the top right. */

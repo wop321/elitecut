@@ -27,7 +27,7 @@ const FAMILY = '"Open Sans Variable", "Segoe UI", sans-serif';
 const ACCENT = '#f0b429';
 const PLAYHEAD = '#ffffff';
 const MARKER = '#5a9be6';
-const LANE = '#212125';
+const LANE = '#1c1c20';
 const NAME_BAR = 15;
 
 export interface View {
@@ -41,6 +41,12 @@ export interface View {
 
 export const timeToX = (t: Us, v: View) => (t / 1e6) * v.zoom - v.scroll;
 export const xToTime = (x: number, v: View): Us => Math.round(((x + v.scroll) / v.zoom) * 1e6);
+
+/** The picture tracks, then everything else. Each part has its own half of the timeline. */
+export const splitTracks = (tracks: readonly Track[]): [Track[], Track[]] => [
+  tracks.filter((t) => t.kind === 'video'),
+  tracks.filter((t) => t.kind !== 'video'),
+];
 
 export const tracksHeight = (tracks: readonly Track[], tall?: boolean) =>
   tracks.reduce((sum, t) => sum + rowHeight(t, tall), 0);
@@ -175,15 +181,29 @@ export function drawOverview(
   drawRange(ctx, v, project, height);
   drawTicks(ctx, v, project.settings.fps, 24);
   drawMarkers(ctx, v, project.markers);
-  const top = 29;
-  const row = Math.min(13, (height - top - 4) / project.tracks.length);
-  project.tracks.forEach((track, i) => {
+  // Only tracks with clips get a row, so the bars stay as tall as possible.
+  const used = splitTracks(project.tracks).flat().filter((t) => t.clips.length);
+  const top = 30;
+  const space = height - top - 5;
+  const row = Math.min(22, space / used.length);
+  const first = top + (space - row * used.length) / 2;
+  const gap = row > 8 ? 3 : 1;
+  used.forEach((track, i) => {
+    ctx.globalAlpha = track.hidden ? 0.4 : 1;
     for (const clip of track.clips) {
       const x = timeToX(clip.start, v);
-      const w = Math.max(1, (clipDuration(clip) / 1e6) * v.zoom - 1);
+      const w = Math.max(1, (clipDuration(clip) / 1e6) * v.zoom - 1.5);
+      const h = row - gap;
+      ctx.beginPath();
+      ctx.roundRect(x, first + i * row, w, h, Math.min(4, w / 3, h / 3));
       ctx.fillStyle = selection.includes(clip.id) ? ACCENT : TRACK_COLORS[track.kind].edge;
-      ctx.globalAlpha = track.hidden ? 0.4 : 1;
-      ctx.fillRect(x, top + i * row, w, row - 2);
+      ctx.fill();
+      if (w < 6) continue;
+      ctx.beginPath();
+      ctx.roundRect(x + 0.5, first + i * row + 0.5, w - 1, h - 1, Math.min(3.5, h / 3));
+      ctx.strokeStyle = 'rgba(255,255,255,.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
   });
   ctx.globalAlpha = 1;
@@ -315,6 +335,8 @@ interface ClipLook {
   silent: boolean;
 }
 
+const CLIP_RADIUS = 5;
+
 function drawClip(
   ctx: CanvasRenderingContext2D,
   p: Project,
@@ -336,10 +358,15 @@ function drawClip(
   const text = track.kind === 'text';
   const bar = text ? h : NAME_BAR;
   const alpha = ctx.globalAlpha;
+  // Very short clips keep a shape instead of turning into dots.
+  const radius = Math.min(CLIP_RADIUS, w / 3);
+  const outline = (inset: number) => {
+    ctx.beginPath();
+    ctx.roundRect(x + inset, y + inset, Math.max(1, w - 2 * inset), h - 2 * inset, Math.max(0, radius - inset));
+  };
 
   ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 2);
+  outline(0);
   ctx.clip();
   ctx.fillStyle = missing ? '#5c2c27' : color.body;
   ctx.fillRect(from, y, to - from, h);
@@ -396,23 +423,27 @@ function drawClip(
     }
   }
 
-  // Light edges show where one clip ends and the next begins.
-  ctx.fillStyle = 'rgba(255,255,255,.28)';
-  ctx.fillRect(x, y + 1, 1, h - 2);
-  ctx.fillRect(x + w - 1, y + 1, 1, h - 2);
+  // A light edge shows where one clip ends and the next begins.
+  ctx.strokeStyle = 'rgba(255,255,255,.22)';
+  ctx.lineWidth = 1;
+  outline(0.5);
+  ctx.stroke();
   if (selected) {
     ctx.strokeStyle = ACCENT;
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(x + 1, y + 1, Math.max(1, w - 2), h - 2, 1);
+    outline(1);
     ctx.stroke();
     if (w > 24) {
+      ctx.save();
+      outline(0);
+      ctx.clip();
       ctx.fillStyle = ACCENT;
       ctx.fillRect(x, y, 4, h);
       ctx.fillRect(x + w - 4, y, 4, h);
       ctx.fillStyle = '#17171a';
       ctx.fillRect(x + 1.5, y + h / 2 - 6, 1, 12);
       ctx.fillRect(x + w - 2.5, y + h / 2 - 6, 1, 12);
+      ctx.restore();
     }
   }
 }
@@ -429,18 +460,19 @@ export interface TracksScene {
   drop: { trackId: string | null; time: Us } | null;
 }
 
-export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: TracksScene) {
+/** Rows begin at `top`. The playhead and other lines run the full height. */
+export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: TracksScene, top: number, height: number) {
   const { project, playhead, guide, drop } = scene;
   const selection = new Set(scene.selection);
   const solo = project.tracks.some((t) => t.solo);
   const ticks: number[] = [];
   eachTick(v, (x) => ticks.push(x));
-  let y = 0;
+  let y = top;
   for (const track of scene.tracks) {
     const h = rowHeight(track, v.tall);
-    ctx.fillStyle = drop?.trackId === track.id ? '#34343c' : LANE;
+    ctx.fillStyle = drop?.trackId === track.id ? '#2f2f37' : LANE;
     ctx.fillRect(0, y, v.width, h - 1);
-    ctx.fillStyle = '#292930';
+    ctx.fillStyle = '#25252a';
     for (const x of ticks) ctx.fillRect(x, y, 1, h - 1);
     if (track.hidden) ctx.globalAlpha = 0.3;
     const silent = track.muted || (solo && !track.solo);
@@ -454,7 +486,7 @@ export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: Tracks
   }
   for (const m of project.markers ?? []) {
     ctx.fillStyle = 'rgba(90,155,230,.6)';
-    ctx.fillRect(Math.round(timeToX(m.time, v)), 0, 1, y);
+    ctx.fillRect(Math.round(timeToX(m.time, v)), 0, 1, height);
   }
   if (guide !== null) {
     const x = Math.round(timeToX(guide, v)) + 0.5;
@@ -463,13 +495,13 @@ export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: Tracks
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, y);
+    ctx.lineTo(x, height);
     ctx.stroke();
     ctx.setLineDash([]);
   }
   if (drop) {
     ctx.fillStyle = ACCENT;
-    ctx.fillRect(Math.round(timeToX(drop.time, v)), 0, 2, y);
+    ctx.fillRect(Math.round(timeToX(drop.time, v)), 0, 2, height);
   }
-  drawPlayhead(ctx, timeToX(playhead, v), 0, y);
+  drawPlayhead(ctx, timeToX(playhead, v), 0, height);
 }

@@ -29,6 +29,16 @@ const Art = ({ children }: { children: ReactNode }) => (
   </svg>
 );
 
+/** A person cut out of the scene. */
+export const MaskArt = () => (
+  <Art>
+    <path d="M0 0h64v36H0z" fill="#2a2a30" />
+    <path d="M0 0h8v9H0zM16 0h8v9h-8zM32 0h8v9h-8zM48 0h8v9h-8zM8 9h8v9H8zM24 9h8v9h-8zM40 9h8v9h-8zM56 9h8v9h-8zM0 18h8v9H0zM16 18h8v9h-8zM32 18h8v9h-8zM48 18h8v9h-8zM8 27h8v9H8zM24 27h8v9h-8zM40 27h8v9h-8zM56 27h8v9h-8z" fill="#35353c" />
+    <circle cx="32" cy="14" r="7" fill="#ead9c8" />
+    <path d="M17 36c0-9 6-13 15-13s15 4 15 13z" fill="#c8782f" />
+  </Art>
+);
+
 const slow = 'transition-all duration-700 ease-linear';
 
 /** Halfway through the change. It plays to the end while the tile is pointed at. */

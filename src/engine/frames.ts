@@ -11,6 +11,8 @@ export interface Frame {
   height: number;
   /** Clockwise degrees needed to show the pixels upright. */
   rotation: number;
+  /** Source time of the picture, for video. */
+  time?: Us;
   sample?: VideoSample;
   bitmap?: ImageBitmap;
 }
@@ -20,6 +22,7 @@ const sampleFrame = (assetId: string, sample: VideoSample): Frame => ({
   width: sample.displayWidth,
   height: sample.displayHeight,
   rotation: sample.rotation,
+  time: sample.microsecondTimestamp,
   sample,
 });
 

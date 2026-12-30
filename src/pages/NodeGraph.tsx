@@ -241,9 +241,9 @@ export function NodeGraph({ clip, selected, onSelect }: Props) {
       <div
         ref={canvas}
         onPointerDown={pan}
-        className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-[#1c1c1f] active:cursor-grabbing"
+        className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden bg-[#171719] active:cursor-grabbing"
         style={{
-          backgroundImage: 'linear-gradient(#242428 1px, transparent 1px), linear-gradient(90deg, #242428 1px, transparent 1px)',
+          backgroundImage: 'linear-gradient(#202024 1px, transparent 1px), linear-gradient(90deg, #202024 1px, transparent 1px)',
           backgroundSize: `${22 * view.k}px ${22 * view.k}px`,
           backgroundPosition: `${view.x}px ${view.y}px`,
         }}
@@ -306,7 +306,7 @@ export function NodeGraph({ clip, selected, onSelect }: Props) {
                     <span
                       key={port}
                       aria-hidden="true"
-                      className={`pointer-events-none absolute top-1/2 size-2 -translate-y-1/2 rounded-full border border-[#1c1c1f] bg-[#b4b4ba] ${port === 'in' ? '-left-1' : '-right-1'}`}
+                      className={`pointer-events-none absolute top-1/2 size-2 -translate-y-1/2 rounded-full border border-[#171719] bg-[#b4b4ba] ${port === 'in' ? '-left-1' : '-right-1'}`}
                     />
                   ) : null,
                 )}
