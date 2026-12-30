@@ -1,4 +1,4 @@
-import { useEffect, useRef, type DragEvent, type PointerEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type DragEvent, type PointerEvent } from 'react';
 import {
   ASSET_MIME,
   addAsset,
@@ -46,7 +46,7 @@ import {
   type TracksScene,
   type View,
 } from './drawTimeline';
-import { Tool } from './controls';
+import { Edge, Tool } from './controls';
 import { timecode } from './format';
 import { Icon } from './Icon';
 import { LevelBox } from './MixerFader';
@@ -58,6 +58,8 @@ const SIDES: Record<Rows, number> = { cut: 232, edit: 258, sound: 230, small: 25
 const MARGIN = 2;
 const OVERVIEW_HEIGHT = 89;
 const EDGE = 7;
+/** Height of the bar between video and sound. */
+const BAR = 7;
 const SNAP_PIXELS = 8;
 
 /** Shows the tools that are on in the accent colour. */
@@ -360,6 +362,16 @@ export function Timeline({ mode, audioOnly = false, small = false }: TimelinePro
   const fixed = mode === 'fixed';
   const rows: Rows = audioOnly ? 'sound' : fixed ? 'cut' : small ? 'small' : 'edit';
   const SIDE = SIDES[rows];
+  const splitKey = `split.tracks.${rows}`;
+  /** Percent of the height that the video tracks have. Null until the bar is moved. */
+  const [share, setShare] = useState(() => Number(localStorage.getItem(splitKey)) || null);
+  const resizeHalves = (next: number | null) => {
+    setShare(next);
+    if (next) localStorage.setItem(splitKey, String(next));
+    else localStorage.removeItem(splitKey);
+  };
+  /** How far the video tracks are scrolled up from the bar. */
+  const lift = useRef(0);
   const bar = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -437,7 +449,12 @@ export function Timeline({ mode, audioOnly = false, small = false }: TimelinePro
 
     const resize = new ResizeObserver(() => {
       v.width = bodies.current[0]!.parentElement!.clientWidth;
-      redraw.current();
+      // At once, so that the tracks keep up with the bar while it is dragged.
+      cancelAnimationFrame(frame);
+      const up = lift.current;
+      draw();
+      const pane = panes.current[0]!;
+      pane.scrollTop = pane.scrollHeight - pane.clientHeight - up;
     });
     for (const pane of panes.current) resize.observe(pane!);
     // Begin with V1 in view, beside the middle line.
@@ -711,14 +728,28 @@ export function Timeline({ mode, audioOnly = false, small = false }: TimelinePro
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         {halves.map((tracks, i) => (
+          <Fragment key={i}>
+          {i === 1 && (
+            <Edge label="Resize video and audio" value={share ?? 50} min={10} thick={BAR} onChange={resizeHalves} onReset={() => resizeHalves(null)} />
+          )}
           <div
-            key={i}
             ref={(el) => void (panes.current[i] = el)}
             role="group"
             aria-label={i ? 'Text and audio tracks' : 'Video tracks'}
-            // Fairlight stacks its rows from the top; elsewhere the halves share the height.
-            style={audioOnly && !i ? { flex: '0 1 auto', height: tracksHeight(tracks, rows), maxHeight: '50%' } : undefined}
-            className={`flex min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto bg-panel [scrollbar-gutter:stable] ${i ? 'items-start border-t-7 border-line' : 'items-start [&>*]:mt-auto'}`}
+            // Until the bar is moved, Fairlight stacks its rows from the top and the halves are equal elsewhere.
+            style={
+              share
+                ? { flexGrow: i ? 100 - share : share }
+                : audioOnly && !i
+                  ? { flex: '0 1 auto', height: tracksHeight(tracks, rows), maxHeight: '50%' }
+                  : undefined
+            }
+            onScroll={
+              i
+                ? undefined
+                : ({ currentTarget: pane }) => (lift.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop)
+            }
+            className={`flex min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto bg-panel [scrollbar-gutter:stable] items-start ${i ? '' : '[&>*]:mt-auto'}`}
             onDragOver={(e) => {
               const { types } = e.dataTransfer;
               if (!types.includes(ASSET_MIME) && !types.includes('Files')) return;
@@ -745,6 +776,7 @@ export function Timeline({ mode, audioOnly = false, small = false }: TimelinePro
               />
             </div>
           </div>
+          </Fragment>
         ))}
       </div>
       {!fixed && (
