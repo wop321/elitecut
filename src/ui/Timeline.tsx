@@ -363,7 +363,7 @@ export function Timeline() {
   return (
     <section aria-label="Timeline" className="flex min-h-0 flex-col border-t border-line bg-panel">
       <Toolbar />
-      <div className="flex border-b border-line">
+      <div className="flex overflow-hidden border-b border-line">
         <div className="w-32 shrink-0" />
         <canvas
           ref={ruler}

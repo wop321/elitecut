@@ -89,7 +89,7 @@ export function App() {
     );
   }
   return (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_clamp(230px,40vh,440px)]">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_clamp(230px,40vh,440px)]">
       <Header />
       <main className="grid min-h-0 grid-cols-[clamp(170px,19vw,280px)_minmax(0,1fr)_clamp(200px,21vw,290px)]">
         <MediaBin />
