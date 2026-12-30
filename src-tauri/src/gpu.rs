@@ -63,7 +63,7 @@ impl Gpu {
             let _ = ctx.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
 
             let mut shaders = HashMap::new();
-            for name in ["draw", "effect", "grade", "mask", "toRgb", "luma", "chroma"] {
+            for name in ["draw", "effect", "grade", "mask", "blend", "toRgb", "luma", "chroma"] {
                 let mut shader = None;
                 device.CreatePixelShader(&compile(name, "ps_5_0")?, None, Some(&mut shader))?;
                 shaders.insert(name, shader.expect("shader"));

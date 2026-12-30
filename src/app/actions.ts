@@ -27,7 +27,7 @@ import type {
   Us,
 } from '../model/types';
 import { importFiles, newProject } from '../state/media';
-import { editor, type Page } from '../state/store';
+import { editor, type EditorState, type Page } from '../state/store';
 
 export const ASSET_MIME = 'application/x-elitecut-asset';
 
@@ -189,9 +189,48 @@ export const PAGES: [Page, string][] = [
   ['deliver', 'Deliver'],
 ];
 
+type Panels = Pick<EditorState, 'browser' | 'side'>;
+
+/** Every page remembers which of its panels are open. */
+const panels: Record<Page, Panels> = {
+  media: { browser: null, side: null },
+  photo: { browser: 'media', side: 'inspector' },
+  cut: { browser: 'media', side: null },
+  edit: { browser: 'media', side: 'inspector' },
+  fusion: { browser: null, side: 'inspector' },
+  color: { browser: null, side: null },
+  fairlight: { browser: null, side: 'mixer' },
+  deliver: { browser: null, side: null },
+};
+
 export function openPage(page: Page) {
+  const { page: from, browser, side, set } = editor();
+  if (page === from) return;
   if (page === 'media' || page === 'photo') player.pause();
-  editor().set({ page });
+  panels[from] = { browser, side };
+  set({ page, ...panels[page], viewer: 'timeline' });
+}
+
+/** Shows or hides a panel that belongs to one page. */
+export function togglePanel(name: string) {
+  const { hidden, set } = editor();
+  set({ hidden: hidden.includes(name) ? hidden.filter((h) => h !== name) : [...hidden, name] });
+}
+
+/** Plays the picture backwards, without sound, until something else moves the playhead. */
+export function playBackwards() {
+  player.pause();
+  const from = editor().playhead;
+  const began = performance.now();
+  let last = from;
+  const tick = () => {
+    const { playhead, playing } = editor();
+    if (playing || playhead !== last || !last) return;
+    player.seek(Math.max(0, from - (performance.now() - began) * 1000));
+    last = editor().playhead;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 /** Trims every clip under the playhead (or just selected ones) to the playhead. */
@@ -222,7 +261,14 @@ export function toggleFullscreen() {
   else void document.getElementById('viewer')?.requestFullscreen();
 }
 
+/** Whether the focused control was clicked, rather than reached with Tab. */
+let clicked = false;
+export const notePointer = () => {
+  clicked = true;
+};
+
 export function handleKey(e: KeyboardEvent) {
+  if (e.key === 'Tab') clicked = false;
   const target = e.target as HTMLElement;
   if (document.querySelector('dialog[open], [role=menu]')) return;
   if (target.closest('input:not([type=range], [type=checkbox]), textarea, select')) return;
@@ -263,7 +309,15 @@ export function handleKey(e: KeyboardEvent) {
     if (slider && /^(Arrow|Home|End)/.test(e.key)) return false;
     switch (e.key) {
       case ' ':
-        if (target.closest('button')) return false;
+        // A button reached with the keyboard is pressed; one just clicked is not.
+        if (target.closest('button') && !clicked) return false;
+        if (editor().viewer === 'source') {
+          const play = document.querySelector<HTMLElement>('[aria-label="Play clip"], [aria-label="Pause clip"]');
+          if (play) {
+            play.click();
+            return true;
+          }
+        }
         player.toggle();
         return true;
       case 's':
@@ -293,6 +347,10 @@ export function handleKey(e: KeyboardEvent) {
       case 'n':
       case 'N':
         editor().set({ snapping: !editor().snapping });
+        return true;
+      case 'j':
+      case 'J':
+        playBackwards();
         return true;
       case 'l':
       case 'L':

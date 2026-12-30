@@ -13,7 +13,7 @@ export interface GradeEditor {
   edit(patch: Partial<Grade>): (p: Project) => Project;
 }
 
-const RGB = ['#e5645a', '#5fbf6b', '#5b93e8'];
+const RGB = ['#d3302a', '#27a043', '#2f6bd8'];
 
 // --- Wheels ---
 
@@ -23,13 +23,15 @@ const AXES = [110, 230, 350].map((deg) => {
   return [Math.cos(a), -Math.sin(a)];
 });
 
-const PARTS = [['Master', '#c9c9cf', 3], ['Red', RGB[0], 0], ['Green', RGB[1], 1], ['Blue', RGB[2], 2]] as const;
+const PARTS = [['Master', '#dcdce0', 3], ['Red', RGB[0], 0], ['Green', RGB[1], 1], ['Blue', RGB[2], 2]] as const;
 
-function ColorWheel({ name, value, range, size, onEdit }: {
+function ColorWheel({ name, value, range, size, neutral = 0, onEdit }: {
   name: string;
   value: Wheel;
   /** Amount at the rim. */
   range: number;
+  /** The number shown for no change. */
+  neutral?: number;
   /** Classes that give the wheel its height; it stays round inside. */
   size: string;
   onEdit(value: Wheel): (p: Project) => Project;
@@ -61,13 +63,14 @@ function ColorWheel({ name, value, range, size, onEdit }: {
   const part = (i: number) => (v: number) => onEdit(value.map((old, k) => (k === i ? v : old)) as Wheel);
 
   return (
-    <div role="group" aria-label={name} className="flex min-h-0 min-w-0 flex-col items-center gap-1.5">
-      <div className="flex h-5 w-full shrink-0 items-center">
+    <div role="group" aria-label={name} className="flex min-h-0 min-w-0 flex-col items-center justify-between gap-1.5">
+      <div className="flex h-5 w-full max-w-40 shrink-0 items-center">
         <span className="w-5" />
         <span className="flex-1 text-center text-bright">{name}</span>
         <Reset label={name} disabled={value.every((v) => !v)} onClick={() => apply(onEdit([0, 0, 0, 0]))} />
       </div>
       <div className={`grid w-full place-items-center [container-type:size] ${size}`}>
+        <div className="aspect-square w-[min(100cqw,100cqh)] max-w-25 rounded-full bg-[#121314] p-[8%]">
         <div
           role="slider"
           tabIndex={0}
@@ -85,38 +88,39 @@ function ColorWheel({ name, value, range, size, onEdit }: {
             e.stopPropagation();
             set(x + by[0], y + by[1]);
           }}
-          className="relative aspect-square w-[min(100cqw,100cqh)] cursor-crosshair touch-none rounded-full p-[3px]"
-          style={{ background: 'conic-gradient(from -20deg, #b5483f, #a4469c, #4a62c0, #3f9aa4, #459a4f, #a69a3d, #b5483f)' }}
+          className="relative aspect-square w-full cursor-crosshair touch-none rounded-full p-[2.5px]"
+          style={{ background: 'conic-gradient(from -20deg, #f0342c, #e02fd2, #3a48f2, #22cfe0, #27cf3c, #e2dc2a, #f0342c)' }}
         >
-          <div className="h-full w-full rounded-full border border-black bg-[radial-gradient(#2c2c31,#171719)]" />
+          <div className="h-full w-full rounded-full bg-[#2f3035]" />
           <svg viewBox="0 0 100 100" aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <path d="M4 50H96M50 4V96" stroke="#45454d" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-            <path d={`M50 50L${50 + (x / rim) * 47} ${50 + (y / rim) * 47}`} stroke="#8d8d95" vectorEffect="non-scaling-stroke" />
+            <path d="M5 50H95M50 5V95" stroke="#5a5b60" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            <path d={`M50 50L${50 + (x / rim) * 47} ${50 + (y / rim) * 47}`} stroke="#94959a" vectorEffect="non-scaling-stroke" />
           </svg>
           <div
-            className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black bg-[#ededf0]"
+            className="pointer-events-none absolute size-1.75 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#dcdce0]"
             style={{ left: `${50 + (x / rim) * 47}%`, top: `${50 + (y / rim) * 47}%` }}
           />
         </div>
+        </div>
       </div>
-      <div className="w-full max-w-52 shrink-0">
-        <JogWheel label={`${name} master`} value={value[3]} min={-range} max={range} step={range / 200} onEdit={part(3)} />
-        <div className="mt-1.5 grid grid-cols-4 gap-0.5">
+      <div className="w-full max-w-40 shrink-0">
+        <div className="mb-2 grid grid-cols-4 gap-1.5">
           {PARTS.map(([part_, accent, i]) => (
             <NumberBox
               key={part_}
               label={`${name} ${part_.toLowerCase()}`}
-              value={value[i]}
-              min={-range}
-              max={range}
+              value={value[i] + neutral}
+              min={neutral - range}
+              max={neutral + range}
               step={0.005}
               digits={2}
               accent={accent}
-              className="w-full px-0! text-[11px]"
-              onEdit={part(i)}
+              className="w-full border-b-2! px-0! text-[12px]"
+              onEdit={(v) => part(i)(v - neutral)}
             />
           ))}
         </div>
+        <JogWheel label={`${name} master`} value={value[3]} min={-range} max={range} step={range / 200} onEdit={part(3)} />
       </div>
     </div>
   );
@@ -125,10 +129,10 @@ function ColorWheel({ name, value, range, size, onEdit }: {
 export function Wheels({ grade, edit, stacked = false }: GradeEditor & { stacked?: boolean }) {
   const size = stacked ? 'h-28' : 'min-h-0 flex-1';
   return (
-    <div className={stacked ? 'grid grid-cols-2 gap-x-3 gap-y-3 px-2.5 pt-1' : 'grid min-h-0 flex-1 grid-cols-4 grid-rows-[minmax(0,1fr)] gap-4 px-3 py-1.5'}>
+    <div className={stacked ? 'grid grid-cols-2 gap-x-3 gap-y-3 px-2.5 pt-1' : 'grid min-h-0 min-w-0 flex-1 grid-cols-4 grid-rows-[minmax(0,1fr)] gap-4 px-4 pt-1.5 pb-2.5'}>
       <ColorWheel size={size} name="Lift" value={grade.lift} range={0.3} onEdit={(lift) => edit({ lift })} />
       <ColorWheel size={size} name="Gamma" value={grade.gamma} range={0.6} onEdit={(gamma) => edit({ gamma })} />
-      <ColorWheel size={size} name="Gain" value={grade.gain} range={0.8} onEdit={(gain) => edit({ gain })} />
+      <ColorWheel size={size} name="Gain" value={grade.gain} neutral={1} range={0.8} onEdit={(gain) => edit({ gain })} />
       <ColorWheel size={size} name="Offset" value={grade.offset} range={0.3} onEdit={(offset) => edit({ offset })} />
     </div>
   );
@@ -145,27 +149,32 @@ interface Setting {
   digits: number;
   /** Shown value for each stored unit. */
   scale: number;
+  /** Colours of the line under the value. */
+  line: string;
 }
 
-const TONE: Setting[] = [
-  { key: 'contrast', label: 'Contrast', min: 0, max: 2, step: 0.005, digits: 2, scale: 1 },
-  { key: 'pivot', label: 'Pivot', min: 0, max: 1, step: 0.005, digits: 3, scale: 1 },
-  { key: 'saturation', label: 'Saturation', min: 0, max: 2, step: 0.005, digits: 2, scale: 1 },
+const TOP: Setting[] = [
+  { key: 'temperature', label: 'Temp', min: -100, max: 100, step: 1, digits: 1, scale: 100, line: '#3b7bd8, #d88f3b' },
+  { key: 'tint', label: 'Tint', min: -100, max: 100, step: 1, digits: 2, scale: 100, line: '#2fb45a, #c93bb4' },
+  { key: 'contrast', label: 'Contrast', min: 0, max: 2, step: 0.005, digits: 3, scale: 1, line: '#222, #ddd' },
+  { key: 'pivot', label: 'Pivot', min: 0, max: 1, step: 0.005, digits: 3, scale: 1, line: '#555, #888, #555' },
 ];
-const BALANCE: Setting[] = [
-  { key: 'temperature', label: 'Temp', min: -100, max: 100, step: 1, digits: 0, scale: 100 },
-  { key: 'tint', label: 'Tint', min: -100, max: 100, step: 1, digits: 0, scale: 100 },
-  { key: 'hue', label: 'Hue', min: -180, max: 180, step: 1, digits: 0, scale: 1 },
+const BOTTOM: Setting[] = [
+  { key: 'saturation', label: 'Saturation', min: 0, max: 100, step: 0.25, digits: 2, scale: 50, line: '#777, #c93bb4, #3b7bd8, #2fb45a' },
+  { key: 'hue', label: 'Hue', min: -180, max: 180, step: 1, digits: 2, scale: 1, line: '#d3302a, #d8c43b, #2fb45a, #3b7bd8, #c93bb4' },
 ];
 const NEUTRAL = neutralGrade();
 
 function Values({ settings, grade, edit }: GradeEditor & { settings: Setting[] }) {
   return (
-    <div className="flex h-7 shrink-0 items-center justify-evenly px-3">
-      {settings.map(({ key, label, scale, ...limits }) => (
+    <div className="flex h-8.5 shrink-0 items-center justify-evenly px-3">
+      {settings.map(({ key, label, scale, line, ...limits }) => (
         <div key={key} className="flex items-center">
           <span className="pr-1.5">{label}</span>
-          <NumberBox label={label} {...limits} value={grade[key] * scale} onEdit={(v) => edit({ [key]: v / scale })} />
+          <span className="relative">
+            <NumberBox label={label} {...limits} className="w-12" value={grade[key] * scale} onEdit={(v) => edit({ [key]: v / scale })} />
+            <span aria-hidden="true" className="pointer-events-none absolute inset-x-1.5 bottom-0 h-0.5" style={{ background: `linear-gradient(90deg, ${line})` }} />
+          </span>
           <Reset
             label={label}
             disabled={Math.abs(grade[key] - NEUTRAL[key]) < 1e-6}
@@ -180,17 +189,17 @@ function Values({ settings, grade, edit }: GradeEditor & { settings: Setting[] }
 /** Wheels with the tone and balance values around them, filling the height given. */
 export function Primaries(props: GradeEditor) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col pt-1 pb-1.5">
-      <Values settings={TONE} {...props} />
-      <Wheels {...props} />
-      <Values settings={BALANCE} {...props} />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Values settings={TOP} {...props} />
+      <div className="flex min-h-0 flex-1 border-y border-line"><Wheels {...props} /></div>
+      <Values settings={BOTTOM} {...props} />
     </div>
   );
 }
 
 /** The same values as rows with sliders, for a narrow column. */
 export function Adjustments({ grade, edit }: GradeEditor) {
-  return [...BALANCE.slice(0, 2), ...TONE, BALANCE[2]].map(({ key, label, scale, ...limits }) => (
+  return [...TOP, ...BOTTOM].map(({ key, label, scale, line: _, ...limits }) => (
     <Slider
       key={key}
       label={label}
@@ -374,9 +383,9 @@ function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8Cla
     const y = (v: number) => (1 - v / 255) * (height - 1);
     if (scope === 'Parade') {
       const third = width / 3;
-      plot(column * third, y(r), 70, 12, 12);
-      plot(third + column * third, y(g), 12, 70, 12);
-      plot(2 * third + column * third, y(b), 20, 30, 90);
+      plot(column * third, y(r), 70, 4, 4);
+      plot(third + column * third, y(g), 4, 70, 4);
+      plot(2 * third + column * third, y(b), 4, 14, 90);
     } else if (scope === 'Waveform') {
       plot(column * width, y(0.2126 * r + 0.7152 * g + 0.0722 * b), 40, 40, 40);
     } else if (scope === 'Vectorscope') {
@@ -405,7 +414,7 @@ function drawScope(ctx: CanvasRenderingContext2D, scope: Scope, pixels: Uint8Cla
   ctx.globalCompositeOperation = 'source-over';
 }
 
-const LEVELS = [255, 192, 128, 64, 0];
+const LEVELS = [1023, 896, 768, 640, 512, 384, 256, 128, 0];
 /** Where the 75% primaries and their opposites land on the vectorscope. */
 const TARGETS = ([['R', 1, 0, 0], ['Y', 1, 1, 0], ['G', 0, 1, 0], ['C', 0, 1, 1], ['B', 0, 0, 1], ['M', 1, 0, 1]] as const).map(
   ([name, r, g, b]) => ({
@@ -447,14 +456,14 @@ export function Scopes({ title, source = viewer }: { title?: ReactNode; source?:
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="panel-title pr-1.5">
         {title}
-        <select aria-label="Scope" className="field ml-auto h-5.5!" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+        <select aria-label="Scope" className="ml-auto h-5.5 bg-transparent text-bright" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
           {SCOPES.map((s) => (
             <option key={s}>{s}</option>
           ))}
         </select>
       </div>
-      <div className={`relative min-h-0 flex-1 bg-panel p-2.5 ${vector ? '' : tones ? 'pb-6' : 'pl-8.5'}`}>
-        <div className="relative h-full w-full bg-black outline-1 outline-black">
+      <div className={`relative min-h-0 flex-1 bg-black p-2.5 ${vector ? '' : tones ? 'pb-6' : 'pl-12 pr-2'}`}>
+        <div className="relative h-full w-full bg-black">
           <canvas
             ref={ref}
             // Sized to the samples, so that no gaps appear between columns.
@@ -475,17 +484,16 @@ export function Scopes({ title, source = viewer }: { title?: ReactNode; source?:
           ) : (
             LEVELS.map((level, i) =>
               tones ? (
-                <span key={level} className="pointer-events-none absolute inset-y-0 border-l border-white/15" style={{ left: `${100 - i * 25}%` }}>
-                  <span className={`absolute top-full pt-0.5 text-[10px] tabular-nums ${i === 0 ? 'right-0' : i === 4 ? 'left-0' : '-translate-x-1/2'}`}>{level}</span>
+                <span key={level} className="pointer-events-none absolute inset-y-0 border-l border-[#d0a73a]/35" style={{ left: `${100 - i * 12.5}%` }}>
+                  <span className={`absolute top-full pt-0.5 text-[10px] text-[#c9a545] tabular-nums ${i === 0 ? 'right-0' : i === 8 ? 'left-0' : '-translate-x-1/2'}`}>{level}</span>
                 </span>
               ) : (
-                <span key={level} className="pointer-events-none absolute inset-x-0 border-t border-white/15" style={{ top: `${i * 25}%` }}>
-                  <span className="absolute right-full -translate-y-1/2 pr-1.5 text-[10px] leading-none tabular-nums">{level}</span>
+                <span key={level} className="pointer-events-none absolute inset-x-0 border-t border-[#d0a73a]/45" style={{ top: `${i * 12.5}%` }}>
+                  <span className="absolute right-full -translate-y-1/2 pr-2 text-[11px] leading-none text-[#c9a545] tabular-nums">{level}</span>
                 </span>
               ),
             )
           )}
-          {scope === 'Parade' && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/3 w-1/3 border-x border-white/15" />}
         </div>
       </div>
     </div>
@@ -505,7 +513,7 @@ export function GradePanel({ picture, source, ...props }: GradeEditor & { pictur
   const [curves, setCurves] = useState(true);
   return (
     <>
-      <div className={`overflow-hidden border-b border-line ${scopes ? 'h-44' : 'h-7.5'}`}>
+      <div className={`overflow-hidden border-b border-line ${scopes ? 'h-44' : 'h-6'}`}>
         <Scopes title={<Fold title="Scopes" open={scopes} onToggle={() => setScopes(!scopes)} />} source={source} />
       </div>
       <Section title="Adjust"><Adjustments {...props} /></Section>
@@ -515,7 +523,7 @@ export function GradePanel({ picture, source, ...props }: GradeEditor & { pictur
       >
         <Wheels stacked {...props} />
       </Section>
-      <div className={`overflow-hidden border-b border-line ${curves ? 'h-64' : 'h-7.5'}`}>
+      <div className={`overflow-hidden border-b border-line ${curves ? 'h-64' : 'h-6'}`}>
         <Curves title={<Fold title="Curves" open={curves} onToggle={() => setCurves(!curves)} />} picture={picture} {...props} />
       </div>
       <Section title="Looks"><Looks picture={picture} {...props} /></Section>

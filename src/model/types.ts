@@ -27,8 +27,39 @@ export interface Transform {
   y: number;
   /** 1 = fit inside the canvas. */
   scale: number;
+  /** Zoom of the height, where it differs from the width's. */
+  scaleY?: number;
+  /** Degrees, counterclockwise. */
+  rotation?: number;
   opacity: number;
 }
+
+/** How a layer mixes with what is below it, in the order the shaders number them. */
+export const BLEND_MODES = [
+  ['normal', 'Normal'],
+  ['add', 'Add'],
+  ['subtract', 'Subtract'],
+  ['difference', 'Difference'],
+  ['multiply', 'Multiply'],
+  ['screen', 'Screen'],
+  ['overlay', 'Overlay'],
+  ['hardLight', 'Hard Light'],
+  ['softLight', 'Soft Light'],
+  ['darken', 'Darken'],
+  ['lighten', 'Lighten'],
+  ['colorDodge', 'Color Dodge'],
+  ['colorBurn', 'Color Burn'],
+  ['exclusion', 'Exclusion'],
+  ['linearBurn', 'Linear Burn'],
+  ['linearLight', 'Linear Light'],
+  ['vividLight', 'Vivid Light'],
+  ['pinLight', 'Pin Light'],
+  ['hue', 'Hue'],
+  ['saturation', 'Saturation'],
+  ['color', 'Color'],
+  ['luminosity', 'Luminosity'],
+] as const;
+export type BlendMode = (typeof BLEND_MODES)[number][0];
 
 export interface TextStyle {
   content: string;
@@ -39,6 +70,81 @@ export interface TextStyle {
   color: string;
   align: 'left' | 'center' | 'right';
   background: string | null;
+  italic?: boolean;
+  /** Extra room between letters, as a fraction of the letter size. */
+  spacing?: number;
+  /** 1.2 when absent. */
+  lineHeight?: number;
+  /** Parts of the text that look different. */
+  spans?: TextSpan[];
+  /** Fill, outline, shadow, bevel, light and glow. */
+  finish?: Partial<Record<FinishType, Knobs>>;
+  motion?: TextMotion;
+}
+
+/** Settings by name. `on` turns the thing on; settings left out have their usual value. */
+export type Knobs = Record<string, number | string | boolean>;
+
+export interface TextSpan {
+  /** Characters of the content, the end not included. */
+  from: number;
+  to: number;
+  color?: string;
+  font?: string;
+  weight?: number;
+  italic?: boolean;
+  /** Times the size of the rest. */
+  size?: number;
+}
+
+export type FinishType = 'gradient' | 'outline' | 'shadow' | 'sweep' | 'bevel' | 'glow';
+
+export type AnimateType =
+  | 'fade' | 'slide' | 'zoom' | 'rotate' | 'flip' | 'stretch' | 'spacing'
+  | 'blur' | 'glow' | 'color' | 'spotlight' | 'flicker' | 'echo'
+  | 'typewriter' | 'caret' | 'draw' | 'box' | 'highlight' | 'slice' | 'scramble' | 'erode'
+  | 'explode' | 'shatter';
+
+export type LiveType =
+  | 'shake' | 'scale' | 'rotation' | 'tilt' | 'sway' | 'stretch' | 'color' | 'drip' | 'shuffle'
+  | 'dust' | 'distress' | 'scribble' | 'stopMotion';
+
+export type TextScope = 'letter' | 'word' | 'line';
+export type TextOrder = 'auto' | 'reverse' | 'center' | 'edges' | 'random';
+
+export interface MotionTiming {
+  /** Seconds for one letter, word or line. */
+  duration: number;
+  /** Seconds before the first one. */
+  delay: number;
+  /** Seconds from one to the next. */
+  between: number;
+  scope: TextScope;
+  easing: 'out' | 'elastic' | 'linear' | 'custom';
+}
+
+export interface TextMotion {
+  in: boolean;
+  out: boolean;
+  timing: MotionTiming;
+  /** Differences on the way out. What is left out is linked to the way in. */
+  outTiming?: Partial<MotionTiming>;
+  order: TextOrder;
+  invertOut: boolean;
+  /** Speeds up when the clip is too short for the whole animation. */
+  fit: boolean;
+  /** Bezier handles of the custom easing. */
+  curve?: [number, number, number, number];
+  effects: Partial<Record<AnimateType, Knobs>>;
+  outEffects?: Partial<Record<AnimateType, Knobs>>;
+  live: Partial<Record<LiveType, Knobs>>;
+  liveTiming?: { scope?: TextScope; order?: TextOrder; between?: number; offset?: number; seed?: number };
+  /** Seconds into the clip at which each word appears. */
+  sync?: number[];
+  /** Whether those times are used. */
+  synced?: boolean;
+  /** Counts up or down to the first number in the text. */
+  counter?: Knobs;
 }
 
 export interface Transition {
@@ -128,6 +234,10 @@ export interface Clip {
   outPoint: Us;
   volume: number;
   transform: Transform;
+  flipX?: boolean;
+  flipY?: boolean;
+  /** Normal when absent. */
+  blend?: BlendMode;
   text?: TextStyle;
   transitionIn?: Transition;
   grade?: Grade;

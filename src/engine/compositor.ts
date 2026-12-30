@@ -1,10 +1,10 @@
 import { isNeutral, sampleCurve } from '../model/look';
-import type { Effect, Grade, Mask, Us, Wheel } from '../model/types';
+import { BLEND_MODES, type Effect, type Grade, type Mask, type Us, type Wheel } from '../model/types';
 import type { Frame } from './frames';
 import { WebGl, type Gpu, type Source, type Texture, type Values } from './gpu';
 import { MASK_SIZE, maskAt, maskCells, masks, type MaskTrack } from './masks';
 import type { Layer } from './renderGraph';
-import { renderText } from './text';
+import { finishPasses, pictureText, type FinishPass } from './text';
 
 interface CachedTexture {
   texture: Texture;
@@ -20,6 +20,14 @@ export interface DrawItem {
   maskTime?: Us;
 }
 
+export interface Bounds {
+  /** Fractions of the canvas. */
+  width: number;
+  height: number;
+  /** Degrees, counterclockwise. */
+  rotation: number;
+}
+
 /** Size of a layer on the canvas, in canvas pixels. */
 export function fittedSize(w: number, h: number, canvasW: number, canvasH: number, scale: number) {
   const fit = Math.min(canvasW / w, canvasH / h) * scale;
@@ -28,7 +36,7 @@ export function fittedSize(w: number, h: number, canvasW: number, canvasH: numbe
 
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-const MODE = { copy: 0, crop: 1, blur: 2, bright: 3, glow: 4, sharpen: 5, pixelate: 6, split: 7, grain: 8, vignette: 9, mirror: 10, key: 11 };
+const MODE = { copy: 0, crop: 1, blur: 2, bright: 3, glow: 4, sharpen: 5, pixelate: 6, split: 7, grain: 8, vignette: 9, mirror: 10, key: 11, scribble: 12, distress: 13, dust: 14, bevel: 15, sweep: 16, halo: 17 };
 
 function gradeValues(g: Grade): Values {
   const wheel = ([r, g, b, m]: Wheel, base: number) => [r, g, b].map((c) => base + c + m);
@@ -50,12 +58,16 @@ function gradeValues(g: Grade): Values {
  */
 export class Compositor {
   private targets: Texture[] = [];
+  /** Smaller ones, for wide blurs. */
+  private lows: Texture[] = [];
+  /** The whole canvas so far, while layers mix with what is below them. */
+  private stages: Texture[] = [];
   private textures = new Map<string, CachedTexture>();
   private tick = 0;
   /** Shows clips without effects and grades. */
   bypass = false;
-  /** On-canvas size of each clip in the last draw, for hit testing. */
-  readonly bounds = new Map<string, { width: number; height: number }>();
+  /** On-canvas size and turn of each clip in the last draw, for hit testing. */
+  readonly bounds = new Map<string, Bounds>();
 
   constructor(private gpu: Gpu) {}
 
@@ -63,6 +75,8 @@ export class Compositor {
   reset() {
     this.textures.clear();
     this.targets = [];
+    this.stages = [];
+    this.lows = [];
   }
 
   /** Finds a cached texture, uploading only when its content changed. */
@@ -117,6 +131,7 @@ export class Compositor {
     grade: Grade | undefined,
     time: number,
     mask?: { cutout: boolean; values: Values; textures: Texture[] },
+    finish: FinishPass[] = [],
   ): Texture {
     const width = Math.max(1, Math.min(4096, Math.round(size.width)));
     const height = Math.max(1, Math.min(4096, Math.round(size.height)));
@@ -142,10 +157,34 @@ export class Compositor {
 
     const four = (v: number[]) => [0, 1, 2, 3].map((i) => v[i] ?? 0);
     /** `original` is kept, and can be read by the pass. */
-    const pass = (mode: number, a: number[] = [], b: number[] = [], original?: Texture) =>
-      render('effect', { uMode: mode, uA: four(a), uB: four(b), uSize: [width, height], uTime: time }, [original ?? null], original);
+    const pass = (mode: number, a: number[] = [], b: number[] = [], original?: Texture, c: number[] = []) =>
+      render('effect', { uMode: mode, uA: four(a), uB: four(b), uC: four(c), uSize: [width, height], uTime: time }, [original ?? null], original);
     // Effects sample around each pixel, so begin from an upright copy.
     if (effects.length || (mask && !mask.cutout)) pass(MODE.copy);
+    for (const { mode, a, b, c, blur: px } of finish) {
+      const original = current;
+      if (px) {
+        // Too soft for its smaller size to be seen.
+        const halvings = Math.max(0, Math.min(3, Math.floor(Math.log2(px / 10))));
+        const less = 2 ** halvings;
+        const steps = [
+          // Halved step by step, so that no pixel is skipped.
+          ...Array.from({ length: halvings }, (_, k) => ({ uMode: MODE.copy, uA: four([]), by: 2 ** (k + 1) })),
+          { uMode: MODE.blur, uA: [1, 0, px / less, 0], by: less },
+          { uMode: MODE.blur, uA: [0, 1, px / less, 0], by: less },
+        ];
+        for (const [i, { uMode, uA, by }] of steps.entries()) {
+          const [w, h] = [Math.max(1, Math.ceil(width / by)), Math.max(1, Math.ceil(height / by))];
+          const known = this.lows[i];
+          const out = known?.width === w && known.height === h ? known : (this.lows[i] = this.gpu.target(w, h, known));
+          const values = { uTurns: currentTurns, uMode, uA, uB: four([]), uC: four([]), uSize: [w, h], uTime: time };
+          this.gpu.pass('effect', values, [current, null], out);
+          current = out;
+          currentTurns = 0;
+        }
+      }
+      pass(MODE[mode], a, b, px ? original : undefined, c);
+    }
     if (mask && !mask.cutout) before = current;
 
     for (const { type, params: p, color } of effects) {
@@ -223,24 +262,40 @@ export class Compositor {
     const { width: W, height: H } = gpu;
     this.tick++;
     this.bounds.clear();
+    const staged = items.some(({ layer }) => (layer.clip.blend ?? 'normal') !== 'normal');
+    let below: Texture | null = null;
 
     for (const { layer, frame, maskTime } of items) {
       const { clip } = layer;
-      const { x, y, scale } = layer.transform;
+      const { x, y, scale, scaleY = scale, rotation = 0 } = layer.transform;
       let size: { width: number; height: number };
       let texture: Texture;
       let turns = 0;
+      let box: { width: number; height: number } | undefined;
+      let finish: FinishPass[] = [];
       if (clip.text) {
         const text = clip.text;
         if (!text.content.trim()) continue;
-        texture = this.cached(clip.id, `${JSON.stringify(text)}|${H}|${scale}`, () => renderText(text, H, scale));
-        size = texture;
+        // Letters are drawn at the larger zoom, then squeezed the other way.
+        const sharp = Math.max(scale, scaleY);
+        const far = [W * (0.5 + Math.abs(x)), H * (0.5 + Math.abs(y))];
+        const reach: [number, number] = rotation % 180 ? [Math.hypot(...far), Math.hypot(...far)] : [far[0], far[1]];
+        reach[0] *= sharp / scale;
+        reach[1] *= sharp / scaleY;
+        const picture = pictureText(text, H, sharp, layer.moment, reach);
+        texture = this.cached(clip.id, picture.key, picture.draw);
+        const [sx, sy] = [scale / sharp, scaleY / sharp];
+        size = { width: texture.width * sx, height: texture.height * sy };
+        box = { width: picture.width * sx, height: picture.height * sy };
+        finish = finishPasses(text, picture, layer.moment?.time ?? 0, layer.moment?.fps);
       } else if (frame) {
         texture = this.cached(clip.id, frame.key + (frame.bitmap ? 'b' : 'v'), () => frame);
         size = fittedSize(frame.width, frame.height, W, H, scale);
+        size.height *= scaleY / scale;
         turns = (frame.rotation / 90) % 4;
       } else continue;
-      this.bounds.set(clip.id, { width: size.width / W, height: size.height / H });
+      box ??= size;
+      this.bounds.set(clip.id, { width: box.width / W, height: box.height / H, rotation });
 
       const effects = this.bypass ? [] : (clip.effects?.filter((e) => e.enabled) ?? []);
       const grade = this.bypass || isNeutral(clip.grade) ? undefined : clip.grade;
@@ -248,23 +303,35 @@ export class Compositor {
       const track = mask && !this.bypass ? masks.get(mask.id) : undefined;
       const cutout = mask?.use === 'cutout';
       const useMask = mask && track?.times.length ? track : undefined;
-      if (effects.length || grade || (useMask && cutout)) {
+      if (effects.length || grade || finish.length || (useMask && cutout)) {
         const prepared = useMask && {
           cutout,
           ...this.maskValues(clip.id, mask!, useMask, maskTime ?? frame?.time ?? layer.sourceTime, size.width / size.height),
         };
-        texture = this.process(texture, turns, size, effects, grade, layer.sourceTime / 1e6, prepared);
+        texture = this.process(texture, turns, size, effects, grade, layer.sourceTime / 1e6, prepared, finish);
         turns = 0;
       }
-      const values = {
-        uTurns: turns,
+      const angle = (rotation * Math.PI) / 180;
+      const place = {
         uCenter: [x * 2, -y * 2],
-        uHalf: [size.width / W, size.height / H],
-        uOpacity: layer.opacity,
-        uBrightness: layer.brightness,
-        uWipe: layer.wipe,
+        uHalf: [(size.width / W) * (clip.flipX ? -1 : 1), (size.height / H) * (clip.flipY ? -1 : 1)],
+        uSpin: [Math.cos(angle), Math.sin(angle), W / H, rotation % 90 ? 1 : 0],
       };
-      gpu.pass('draw', values, [texture], null);
+      const { opacity, brightness, wipe } = layer;
+      if (staged) {
+        const index = below === this.stages[0] ? 1 : 0;
+        const known: Texture | undefined = this.stages[index];
+        const out: Texture = known?.width === W && known.height === H ? known : (this.stages[index] = gpu.target(W, H, known));
+        const uMode = BLEND_MODES.findIndex(([mode]) => mode === (clip.blend ?? 'normal'));
+        gpu.pass('blend', { ...place, uShow: [opacity, brightness, wipe, turns], uMode }, [texture, below], out);
+        below = out;
+      } else {
+        gpu.pass('draw', { ...place, uTurns: turns, uOpacity: opacity, uBrightness: brightness, uWipe: wipe }, [texture], null);
+      }
+    }
+    if (below) {
+      const whole = { uTurns: 0, uCenter: [0, 0], uHalf: [1, 1], uSpin: [1, 0, 1, 0], uOpacity: 1, uBrightness: 1, uWipe: 1 };
+      gpu.pass('draw', whole, [below], null);
     }
 
     for (const [id, t] of this.textures) {

@@ -122,6 +122,18 @@ export function transformAt(base: Transform, keys: Keyframe[] | undefined, time:
   const b = keys[next];
   const t = (time - a.time) / (b.time - a.time);
   const e = t * t * (3 - 2 * t);
-  const mix = (k: keyof Transform) => a.transform[k] + (b.transform[k] - a.transform[k]) * e;
-  return { x: mix('x'), y: mix('y'), scale: mix('scale'), opacity: mix('opacity') };
+  const blend = (from: number, to: number) => from + (to - from) * e;
+  const mix = (k: 'x' | 'y' | 'scale' | 'opacity') => blend(a.transform[k], b.transform[k]);
+  const height = (q: Transform) => q.scaleY ?? q.scale;
+  const linked = a.transform.scaleY === undefined && b.transform.scaleY === undefined;
+  return {
+    x: mix('x'),
+    y: mix('y'),
+    scale: mix('scale'),
+    opacity: mix('opacity'),
+    ...(!linked && { scaleY: blend(height(a.transform), height(b.transform)) }),
+    ...((a.transform.rotation || b.transform.rotation) && {
+      rotation: blend(a.transform.rotation ?? 0, b.transform.rotation ?? 0),
+    }),
+  };
 }

@@ -1,17 +1,19 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { ASSET_MIME, targetClip, addAsset, addEffect, addTitle, editActive, setTransition } from '../app/actions';
+import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { ASSET_MIME, targetClip, addAsset, addEffect, editActive, setTransition } from '../app/actions';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
 import { EFFECTS } from '../model/look';
-import { findAsset } from '../model/ops';
-import type { Asset, EffectType, TextStyle, TransitionType } from '../model/types';
+import { clipEnd, findAsset } from '../model/ops';
+import { player } from '../engine/player';
+import type { Asset, EffectType, Project, TransitionType } from '../model/types';
 import { deleteAsset, importFiles } from '../state/media';
 import { startMask } from '../state/maskSession';
-import { editor, useEditor } from '../state/store';
+import { editor, useEditor, type Page } from '../state/store';
 import { Group, Tool } from './controls';
-import { clock } from './format';
+import { clock, timecode } from './format';
 import { Icon, type IconName } from './Icon';
 import { EffectArt, TransitionArt, MaskArt } from './LibraryArt';
 import { pickFiles } from './MenuBar';
+import { TitleShelf } from './TitleShelf';
 import { useTarget } from './useTarget';
 
 const WAVE_BARS = 64;
@@ -30,7 +32,7 @@ export function Thumb({ asset }: { asset: Asset }) {
     if (asset.kind === 'audio') {
       const { peaks } = visuals;
       if (!peaks) return;
-      ctx.fillStyle = '#7fcfa9';
+      ctx.fillStyle = '#5c8f5a';
       const each = peaks.length / WAVE_BARS;
       for (let i = 0; i < WAVE_BARS; i++) {
         const level = Math.max(...peaks.subarray(Math.floor(i * each), Math.floor((i + 1) * each) + 1));
@@ -52,7 +54,7 @@ export function Thumb({ asset }: { asset: Asset }) {
       ref={ref}
       width={256}
       height={144}
-      className={`block aspect-video w-full rounded-[4px] ${asset.kind === 'audio' ? 'bg-[#1f4335]' : 'bg-black'}`}
+      className={`block aspect-video w-full rounded-[3px] ${asset.kind === 'audio' ? 'bg-[#1d1e21]' : 'bg-black'}`}
     />
   );
 }
@@ -67,6 +69,7 @@ const WIDE = 'hidden @min-[420px]:block';
 
 function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
   const active = useEditor((s) => s.activeAsset === asset.id);
+  const page = useEditor((s) => s.page);
   const missing = useEditor((s) => s.missing.includes(asset.id));
   const length = asset.duration ? clock(asset.duration / 1e6) : '';
   const frame = asset.width ? `${asset.width}×${asset.height}` : '';
@@ -76,9 +79,9 @@ function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
       <button
         draggable
         aria-pressed={active}
-        title={`${asset.name}\n${details}\nDouble-click to add to the timeline`}
-        onClick={() => editor().set({ activeAsset: asset.id })}
-        onDoubleClick={() => addAsset(asset)}
+        title={`${asset.name}\n${details}\n${page === 'cut' || page === 'edit' ? 'Double-click to open in the viewer, or drag to the timeline' : 'Double-click to add to the timeline'}`}
+        onClick={() => editor().set({ activeAsset: asset.id, ...(page === 'media' && { viewer: 'source' as const }) })}
+        onDoubleClick={() => (page === 'cut' || page === 'edit' ? editor().set({ viewer: 'source' }) : addAsset(asset))}
         onDragStart={(e) => {
           e.dataTransfer.setData(ASSET_MIME, asset.id);
           e.dataTransfer.effectAllowed = 'copy';
@@ -91,16 +94,12 @@ function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
       >
         {grid ? (
           <>
-            <span className={`relative block overflow-hidden rounded-[4px] outline-2 ${active ? 'outline-mark' : 'outline-transparent'}`}>
+            <span className={`relative block overflow-hidden rounded-[3px] outline-1 -outline-offset-1 ${active ? 'outline-mark' : 'outline-transparent'}`}>
               <Thumb asset={asset} />
-              <span className="absolute bottom-0 left-0 bg-black/70 p-0.5 text-bright">
-                <Icon name={KIND_ICONS[asset.kind]} size={12} />
+              <span className="absolute bottom-1 left-1 text-white [filter:drop-shadow(0_0_1px_#000)]">
+                <Icon name={asset.kind === 'video' && asset.hasAudio ? 'audio' : KIND_ICONS[asset.kind]} size={13} />
               </span>
-              {(length || missing) && (
-                <span className={`absolute right-0 bottom-0 bg-black/70 px-1 text-[11px] tabular-nums ${missing ? 'text-alert' : 'text-bright'}`}>
-                  {missing ? 'Missing' : length}
-                </span>
-              )}
+              {missing && <span className="absolute right-0 bottom-0 bg-black/70 px-1 text-[11px] text-alert">Missing</span>}
             </span>
             <span className="mt-1 block truncate text-center text-[11px]">{asset.name}</span>
           </>
@@ -123,6 +122,54 @@ function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
   );
 }
 
+type Bin = { name: string; holds(a: Asset, p: Project): boolean };
+const onTimeline = (a: Asset, p: Project) => p.tracks.some((t) => t.clips.some((c) => c.assetId === a.id));
+const MASTER: Bin = { name: 'Master', holds: () => true };
+/** Media is sorted into bins by what it is and how it is used. */
+const BINS: Bin[] = [
+  { name: 'Video', holds: (a) => a.kind === 'video' },
+  { name: 'Audio', holds: (a) => a.kind === 'audio' },
+  { name: 'Stills', holds: (a) => a.kind === 'image' },
+];
+const SMART_BINS: Bin[] = [
+  { name: 'On the timeline', holds: onTimeline },
+  { name: 'Not used', holds: (a, p) => !onTimeline(a, p) },
+  { name: 'Missing files', holds: (a) => editor().missing.includes(a.id) },
+];
+
+function Bins({ current, onPick }: { current: Bin; onPick(bin: Bin): void }) {
+  const row = (bin: Bin, indent: string) => (
+    <button
+      key={bin.name}
+      aria-pressed={bin === current}
+      onClick={() => onPick(bin)}
+      className={`flex h-5.5 w-full items-center truncate text-left ${indent} ${bin === current ? 'bg-chrome text-bright' : 'hover:text-bright'}`}
+    >
+      {bin.name}
+    </button>
+  );
+  const head = (title: string) => (
+    <h3 className="flex h-7.5 items-center gap-2 px-2.5 text-ink">
+      <Icon name="folder" size={16} />
+      {title}
+    </h3>
+  );
+  return (
+    <nav aria-label="Bins" className="flex w-37 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel">
+      {head('Bins')}
+      {row(MASTER, 'pl-6.5')}
+      {BINS.map((b) => row(b, 'pl-10'))}
+      <div className="mt-auto border-t border-raised pb-3">
+        {head('Smart Bins')}
+        {SMART_BINS.map((b) => row(b, 'pl-7.5'))}
+      </div>
+    </nav>
+  );
+}
+
+/** The width of a tile, by page, to match how much room the pool has. */
+const TILES: Partial<Record<Page, number>> = { edit: 90, cut: 122 };
+
 export function MediaPool() {
   const assets = useEditor((s) => s.project.assets);
   const activeAsset = useEditor((s) => s.activeAsset);
@@ -130,8 +177,12 @@ export function MediaPool() {
   const [sort, setSort] = useState<SortKey>('added');
   const [query, setQuery] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const project = useEditor((s) => s.project);
+  const page = useEditor((s) => s.page);
+  const [bin, setBin] = useState(MASTER);
+  const [bins, setBins] = useState(page !== 'cut' && page !== 'photo');
 
-  const shown = assets.filter((a) => a.name.toLowerCase().includes((query ?? '').toLowerCase()));
+  const shown = assets.filter((a) => bin.holds(a, project) && a.name.toLowerCase().includes((query ?? '').toLowerCase()));
   if (sort === 'name') shown.sort((a, b) => a.name.localeCompare(b.name));
   if (sort === 'duration') shown.sort((a, b) => b.duration - a.duration);
 
@@ -155,7 +206,10 @@ export function MediaPool() {
 
   return (
     <>
-      <div className="flex h-7.5 shrink-0 items-center border-b border-line [&_.tool]:h-6 [&_.tool]:min-w-6 [&_.tool[aria-pressed=true]]:text-mark">
+      <div className={`flex shrink-0 items-center border-b border-line ${page === 'cut' ? 'h-7.5' : 'h-6'} [&_.tool]:h-5.5 [&_.tool]:min-w-6`}>
+        <Group>
+          <Tool size={18} icon="sidebar" label="Bins" on={bins} onClick={() => setBins(!bins)} />
+        </Group>
         <Group>
           <Tool size={18} icon="importFile" label="Import media" onClick={pickFiles} />
           <Tool size={18} icon="trash" label="Remove selected media" disabled={!activeAsset} onClick={remove} />
@@ -200,7 +254,11 @@ export function MediaPool() {
           </Group>
         </div>
       </div>
-      <div className="@container min-h-0 flex-1 overflow-y-auto bg-panel">
+      <div className="flex min-h-0 flex-1 bg-panel">
+      {bins && <Bins current={bin} onPick={setBin} />}
+      <div className="flex min-w-0 flex-1 flex-col">
+      <h2 className="flex h-7.5 shrink-0 items-center border-b border-line px-2 text-bright">{bin.name}</h2>
+      <div className="@container min-h-0 flex-1 overflow-y-auto">
         {assets.length ? (
           <>
             {!grid && (
@@ -212,12 +270,12 @@ export function MediaPool() {
                 <span className={`text-right ${WIDE}`}>Size</span>
               </div>
             )}
-            <ul className={grid ? 'grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-x-2.5 gap-y-2 p-2.5' : 'pb-2'}>
+            <ul className={grid ? 'grid grid-cols-[repeat(auto-fill,var(--tile))] gap-y-1.5 px-2 py-3.5 [&>li]:px-2' : 'pb-2'} style={{ '--tile': `${TILES[page] ?? 90}px` } as CSSProperties}>
               {shown.map((a) => (
                 <Item key={a.id} asset={a} grid={grid} />
               ))}
             </ul>
-            {!shown.length && <p className="px-3 py-1 text-dim">No media matches the search</p>}
+            {!shown.length && <p className="px-3 py-1 text-dim">{query ? 'No media matches the search' : 'This bin is empty'}</p>}
           </>
         ) : (
           <button onClick={pickFiles} className="grid h-full w-full place-content-center justify-items-center gap-2 text-dim hover:text-bright">
@@ -225,6 +283,8 @@ export function MediaPool() {
             Drop media here, or click to import
           </button>
         )}
+      </div>
+      </div>
       </div>
     </>
   );
@@ -268,42 +328,11 @@ const TRANSITIONS: [TransitionType | null, IconName, string][] = [
   ['wipe', 'wipe', 'Wipe'],
 ];
 
-const TITLES: [string, Partial<TextStyle>, { x: number; y: number }][] = [
-  ['Title', {}, { x: 0, y: 0 }],
-  ['Subtitle', { content: 'Your subtitle', size: 0.055, weight: 400 }, { x: 0, y: 0.38 }],
-  ['Lower Third', { content: 'Name\nRole', size: 0.05, align: 'left', background: '#17171a' }, { x: -0.32, y: 0.33 }],
-  ['Headline', { content: 'HEADLINE', size: 0.2, font: 'Impact, "Arial Narrow Bold", sans-serif', weight: 400 }, { x: 0, y: 0 }],
-  ['Typewriter', { content: 'Some words', size: 0.07, font: 'Consolas, monospace', weight: 400 }, { x: 0, y: 0 }],
-];
-
-function TitleCard({ name, style, at }: { name: string; style: Partial<TextStyle>; at: { x: number; y: number } }) {
-  return (
-    <Tile name={name} hint={`Add ${name} at the playhead`} onClick={() => addTitle(style, at)}>
-      <span className="relative block aspect-video overflow-hidden bg-[#3b4048] text-white [container-type:size]">
-        <span
-          className="absolute -translate-x-1/2 -translate-y-1/2 leading-tight whitespace-pre"
-          style={{
-            left: `${50 + at.x * 100}%`,
-            top: `${50 + at.y * 100}%`,
-            fontFamily: style.font,
-            fontWeight: style.weight ?? 700,
-            fontSize: `${Math.max(14, (style.size ?? 0.1) * 150)}cqh`,
-            textAlign: style.align ?? 'center',
-            background: style.background ?? undefined,
-          }}
-        >
-          {style.content ?? 'Your title'}
-        </span>
-      </span>
-    </Tile>
-  );
-}
-
 export function EditRow() {
   const ready = useEditor((s) => s.activeAsset !== null);
   const content = useEditor((s) => s.project.tracks.some((t) => t.clips.length > 0));
   return (
-    <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-t border-line bg-base px-2">
+    <div className="flex h-10.75 shrink-0 items-center justify-between gap-2 overflow-hidden border-t border-line bg-base px-3">
       <div className="flex gap-1">
         <Tool size={20} icon="insert" label="Insert selected media at playhead" disabled={!ready} onClick={() => editActive('insert')} />
         <Tool size={20} icon="append" label="Append selected media" disabled={!ready} onClick={() => editActive('append')} />
@@ -345,41 +374,91 @@ export function EffectsShelf() {
   );
 }
 
+/** Every clip on the timeline in order, to find one and go to it. */
+function EditIndex() {
+  const project = useEditor((s) => s.project);
+  const selection = useEditor((s) => s.selection);
+  const { fps } = project.settings;
+  const rows = project.tracks
+    .flatMap((track) => track.clips.map((clip) => ({ track, clip })))
+    .sort((a, b) => a.clip.start - b.clip.start);
+  const cols = 'grid grid-cols-[28px_minmax(0,1fr)_64px_84px_84px] items-center gap-2 px-2';
+  return (
+    <>
+      <h2 className="panel-title">Index</h2>
+      <div className={`${cols} h-6 shrink-0 border-b border-line bg-base text-[11px] text-dim`}>
+        <span>#</span><span>Name</span><span>Track</span><span>Record In</span><span>Record Out</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto bg-panel">
+        {rows.map(({ track, clip }, i) => (
+          <button
+            key={clip.id}
+            aria-pressed={selection.includes(clip.id)}
+            className={`${cols} h-6 w-full text-left text-[11px] tabular-nums ${selection.includes(clip.id) ? 'bg-raised text-bright' : 'hover:bg-raised/40'}`}
+            onClick={() => {
+              player.seek(clip.start);
+              editor().select([clip.id]);
+            }}
+          >
+            <span className="text-dim">{i + 1}</span>
+            <span className="truncate">{findAsset(project, clip.assetId)?.name ?? clip.text?.content.split('\n')[0]}</span>
+            <span className="truncate text-dim">{track.name}</span>
+            <span>{timecode(clip.start, fps)}</span>
+            <span>{timecode(clipEnd(clip), fps)}</span>
+          </button>
+        ))}
+        {!rows.length && <p className="p-3 text-dim">No clips on the timeline</p>}
+      </div>
+    </>
+  );
+}
+
+const TOOLBOX = [
+  ['transitions', 'Transitions'],
+  ['titles', 'Titles'],
+  ['effects', 'Effects'],
+] as const;
+
 export function Browser() {
   const browser = useEditor((s) => s.browser);
-  const content = useEditor((s) => s.project.tracks.some((t) => t.clips.length > 0));
   // These pages have the same tools above their timeline.
-  const tools = useEditor((s) => s.page !== 'edit' && s.page !== 'fairlight');
+  const tools = useEditor((s) => s.page === 'cut');
+  // Other pages open titles and transitions with their own buttons.
+  const toolbox = useEditor((s) => s.page === 'edit') && TOOLBOX.some(([id]) => id === browser);
   return (
     <section aria-label="Browser" className="flex min-h-0 min-w-0 flex-col bg-base">
-      {browser === 'media' && <MediaPool />}
-      {browser === 'transitions' && (
-        <Shelf title="Transitions">
-          {TRANSITIONS.map(([type, , name]) => (
-            <Tile key={name} name={name} hint={type ? `Start the clip with ${name}` : 'Remove the transition'} onClick={() => setTransition(type)}>
-              <TransitionArt type={type} />
-            </Tile>
-          ))}
-        </Shelf>
-      )}
-      {browser === 'effects' && <EffectsShelf />}
-      {browser === 'titles' && (
-        <Shelf title="Titles">
-          {TITLES.map(([name, style, at]) => (
-            <TitleCard key={name} {...{ name, style, at }} />
-          ))}
-          <button
-            className="btn col-span-full rounded-[3px]"
-            disabled={!content}
-            onClick={() => editor().set({ dialog: 'transcribe' })}
-          >
-            Captions from speech…
-          </button>
-          <button className="btn col-span-full rounded-[3px]" onClick={() => editor().set({ dialog: 'speak' })}>
-            Text to speech…
-          </button>
-        </Shelf>
-      )}
+      <div className="flex min-h-0 flex-1">
+        {toolbox && (
+          <nav aria-label="Toolbox" className="flex w-27 shrink-0 flex-col border-r border-line bg-panel">
+            <h2 className="panel-title">Toolbox</h2>
+            {TOOLBOX.map(([id, name]) => (
+              <button
+                key={id}
+                aria-pressed={browser === id}
+                className={`h-6 truncate px-3 text-left ${browser === id ? 'bg-chrome text-bright' : 'hover:text-bright'}`}
+                onClick={() => editor().set({ browser: id })}
+              >
+                {name}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {browser === 'media' && <MediaPool />}
+          {browser === 'transitions' && (
+            <Shelf title="Transitions">
+              {TRANSITIONS.map(([type, , name]) => (
+                <Tile key={name} name={name} hint={type ? `Start the clip with ${name}` : 'Remove the transition'} onClick={() => setTransition(type)}>
+                  <TransitionArt type={type} />
+                </Tile>
+              ))}
+            </Shelf>
+          )}
+          {browser === 'effects' && <EffectsShelf />}
+          {browser === 'index' && <EditIndex />}
+          {browser === 'titles' && <TitleShelf />}
+        </div>
+      </div>
       {tools && <EditRow />}
     </section>
   );

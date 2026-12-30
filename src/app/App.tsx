@@ -12,7 +12,7 @@ import { Dialogs } from '../ui/Dialogs';
 import { Icon } from '../ui/Icon';
 import { MenuBar } from '../ui/MenuBar';
 import { PageBar, PanelBar } from '../ui/PanelBar';
-import { handleKey } from './actions';
+import { handleKey, notePointer } from './actions';
 
 const unsupported =
   !('VideoDecoder' in window) || !('VideoEncoder' in window) || !('OffscreenCanvas' in window);
@@ -63,10 +63,12 @@ export function App() {
       void importFiles([...e.dataTransfer.files]);
     };
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('pointerdown', notePointer, true);
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
     return () => {
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('pointerdown', notePointer, true);
       window.removeEventListener('dragover', over);
       window.removeEventListener('drop', drop);
     };

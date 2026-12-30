@@ -5,6 +5,7 @@ import {
   type Clip,
   type Project,
   type Settings,
+  type TextMotion,
   type TextStyle,
   type Track,
   type TrackKind,
@@ -241,7 +242,11 @@ export function splitClips(p: Project, t: Us, ids: readonly string[] = []): Proj
     if (!hit) return track;
     const timed = findAsset(p, hit.assetId)?.duration;
     const head = t - hit.start;
-    const left: Clip = { ...hit, outPoint: hit.inPoint + head };
+    const { text } = hit;
+    const motion = text?.motion;
+    const part = (change: Partial<TextMotion>) => motion && { text: { ...text, motion: { ...motion, ...change } } };
+    // The animation plays on over the cut: in on the left, out on the right.
+    const left: Clip = { ...hit, outPoint: hit.inPoint + head, ...part({ out: false }) };
     const right: Clip = {
       ...hit,
       id: newId(),
@@ -250,6 +255,7 @@ export function splitClips(p: Project, t: Us, ids: readonly string[] = []): Proj
       outPoint: timed ? hit.outPoint : clipDuration(hit) - head,
       transitionIn: undefined,
       ...(timed ? {} : shiftKeys(hit, -head)),
+      ...part({ in: !!motion?.synced && motion.in, sync: motion?.sync?.map((s) => s - head / SECOND) }),
     };
     return { ...track, clips: track.clips.flatMap((c) => (c === hit ? [left, right] : [c])) };
   });

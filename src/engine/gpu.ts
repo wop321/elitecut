@@ -1,12 +1,12 @@
 import type { Frame } from './frames';
-import { DRAW, EFFECT, GRADE, MASK, VERTEX } from './shaders';
+import { BLEND, DRAW, EFFECT, GRADE, MASK, VERTEX } from './shaders';
 
 export interface Texture {
   width: number;
   height: number;
 }
 
-export type Shader = 'draw' | 'effect' | 'grade' | 'mask';
+export type Shader = 'draw' | 'effect' | 'grade' | 'mask' | 'blend';
 export type Values = Record<string, number | number[]>;
 
 /** Something to put in a texture: a picture, a mask, or a colour curve. */
@@ -22,6 +22,7 @@ export const SAMPLERS: Record<Shader, string[]> = {
   effect: ['uTexture', 'uOriginal'],
   grade: ['uTexture', 'uCurves'],
   mask: ['uTexture', 'uOriginal', 'uMaskA', 'uMaskB'],
+  blend: ['uTexture', 'uBackdrop'],
 };
 
 /** What the compositor draws with: WebGL here, or the desktop app's exporter. */
@@ -82,7 +83,7 @@ export class WebGl implements Gpu {
     }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available in this browser');
     this.gl = gl;
-    this.programs = { draw: this.build('draw', DRAW), effect: this.build('effect', EFFECT), grade: this.build('grade', GRADE), mask: this.build('mask', MASK) };
+    this.programs = { draw: this.build('draw', DRAW), effect: this.build('effect', EFFECT), grade: this.build('grade', GRADE), mask: this.build('mask', MASK), blend: this.build('blend', BLEND) };
     gl.bindVertexArray(gl.createVertexArray());
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 1);

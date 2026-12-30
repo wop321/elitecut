@@ -87,7 +87,7 @@ export function ExportDialog() {
               {PRESETS.map(([value, name]) => (
                 <label
                   key={value}
-                  className={`relative grid h-6 place-items-center focus-within:outline-1 focus-within:outline-bright ${resolution === value ? 'bg-mark font-semibold text-black' : 'bg-raised hover:text-bright'}`}
+                  className={`relative grid h-6 place-items-center focus-within:outline-1 focus-within:outline-bright ${resolution === value ? 'bg-chrome text-bright' : 'bg-raised hover:text-bright'}`}
                 >
                   <input type="radio" name="resolution" className="absolute inset-0 cursor-pointer opacity-0" checked={resolution === value} onChange={() => setResolution(value)} />
                   {name}

@@ -8,16 +8,16 @@ import { Eq } from './MixerEq';
 import { FADER_INSET, FADER_MARKS, Fader, LevelBox, Pan, faderTaper } from './MixerFader';
 import { LevelMeter, PeakLevel, Scale } from './MixerMeter';
 
-export const MAIN_COLOR = '#8d8d95';
+export const MAIN_COLOR = '#2d6f94';
 
-/** Tracks that carry sound in mixer order, numbered from the bottom of the timeline up. */
+/** Tracks that carry sound in mixer order, numbered outwards from the middle of the timeline. */
 export function channelsOf(tracks: readonly Track[]): { id: string; track: Track }[] {
-  return (['video', 'audio'] as const).flatMap((kind) =>
-    tracks
-      .filter((t) => t.kind === kind)
-      .reverse()
-      .map((track, i) => ({ id: `${kind === 'video' ? 'V' : 'A'}${i + 1}`, track })),
-  );
+  const video = tracks.filter((t) => t.kind === 'video').reverse();
+  const audio = tracks.filter((t) => t.kind === 'audio');
+  return [
+    ...video.map((track, i) => ({ id: `V${i + 1}`, track })),
+    ...audio.map((track, i) => ({ id: `A${i + 1}`, track })),
+  ];
 }
 
 interface ChannelProps {
@@ -30,19 +30,18 @@ interface ChannelProps {
   /** Controls between the name and the buttons. */
   children?: ReactNode;
   buttons: ReactNode;
-  full: boolean;
   className?: string;
 }
 
-function Channel({ id, name, color, trackId, volume, onVolume, children, buttons, full, className = '' }: ChannelProps) {
+function Channel({ id, name, color, trackId, volume, onVolume, children, buttons, className = '' }: ChannelProps) {
   return (
-    <div role="group" aria-label={name} className={`flex ${full ? 'w-19' : 'w-18'} shrink-0 flex-col border-r border-line bg-panel ${className}`}>
+    <div role="group" aria-label={name} className={`flex w-17 shrink-0 flex-col border-r border-line bg-panel ${className}`}>
       <div className="h-0.75 shrink-0" style={{ background: color }} />
-      <div className="shrink-0 border-b border-line bg-base py-1 text-center">
-        <div className="font-semibold text-bright">{id}</div>
-        <div className="truncate px-1 text-[11px]" title={name}>{name}</div>
-      </div>
+      <div className="grid h-6.5 shrink-0 place-items-center border-b border-line text-[11px] text-bright">{id}</div>
       {children}
+      <div className="grid h-6.5 shrink-0 place-items-center border-b border-line bg-base text-[11px] text-bright">
+        <span className="max-w-full truncate px-1" title={name}>{name}</span>
+      </div>
       <div className="flex h-8 shrink-0 items-center justify-center gap-1">{buttons}</div>
       <div className="flex shrink-0 justify-center">
         <LevelBox name={name} value={volume} onEdit={onVolume} />
@@ -58,18 +57,17 @@ function Channel({ id, name, color, trackId, volume, onVolume, children, buttons
 
 const TOGGLES = [
   ['M', 'muted', 'Mute', 'bg-alert'],
-  ['S', 'solo', 'Solo', 'bg-mark'],
+  ['S', 'solo', 'Solo', 'bg-[#d9a93a]'],
 ] as const;
 
 /** Heights match across strips, so every fader lines up. */
-const EQ_BOX = 'h-[142px] shrink-0 border-b border-line px-1.5 pt-0.5';
+const EQ_BOX = 'h-[142px] shrink-0 border-b border-line px-1 pt-0.5';
 const PAN_BOX = 'h-10 shrink-0 border-b border-line px-1.5 pt-1';
 
 export function TrackStrip({ id, track, full, silenced }: { id: string; track: Track; full: boolean; silenced: boolean }) {
   const set = (patch: Partial<Track>) => (p: Project) => updateTrack(p, track.id, patch);
   return (
     <Channel
-      full={full}
       id={id}
       name={track.name}
       color={TRACK_COLORS[full ? 'audio' : track.kind].edge}
@@ -111,8 +109,7 @@ export function MainStrip({ full }: { full: boolean }) {
   const muted = useEditor((s) => s.muted);
   return (
     <Channel
-      full={full}
-      id="M1"
+      id="Bus 1"
       name="Main"
       color={MAIN_COLOR}
       volume={volume}

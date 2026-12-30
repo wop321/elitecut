@@ -1,5 +1,6 @@
 import { clipDuration, clipEnd, findAsset, frameDuration } from '../model/ops';
 import { isNeutral, transformAt } from '../model/look';
+import type { TextMoment } from './text';
 import type { Asset, Clip, Project, Transform, Us } from '../model/types';
 
 export interface Layer {
@@ -14,11 +15,15 @@ export interface Layer {
   brightness: number;
   /** Shows only the left part of the canvas up to this fraction. */
   wipe: number;
+  /** For text: how far into the clip it is. */
+  moment?: TextMoment;
 }
 
 /** True when a layer shows its source exactly as recorded. */
 export function isUntouched(l: Layer): boolean {
-  const { x, y, scale } = l.transform;
+  const { x, y, scale, scaleY = scale, rotation = 0 } = l.transform;
+  const { flipX, flipY, blend = 'normal' } = l.clip;
+  if (scaleY !== 1 || rotation % 360 || flipX || flipY || blend !== 'normal') return false;
   const plain = !x && !y && scale === 1 && l.opacity === 1 && l.brightness === 1 && l.wipe === 1;
   return plain && l.clip.mask?.use !== 'cutout' && !l.clip.effects?.some((e) => e.enabled) && isNeutral(l.clip.grade);
 }
@@ -52,6 +57,7 @@ export function layersAt(p: Project, t: Us): Layer[] {
       opacity: transform.opacity * fade,
       brightness: 1,
       wipe: 1,
+      ...(clip.text && { moment: { time: (t - clip.start) / 1e6, length: clipDuration(clip) / 1e6, fps: p.settings.fps } }),
       ...extra,
     });
   };

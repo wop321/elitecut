@@ -91,7 +91,7 @@ struct Steps {
     drop: Vec<u32>,
 }
 
-const SHADERS: [&str; 4] = ["draw", "effect", "grade", "mask"];
+const SHADERS: [&str; 5] = ["draw", "effect", "grade", "mask", "blend"];
 
 struct Upload {
     width: u32,
@@ -230,8 +230,9 @@ impl Exporter {
         match path {
             "texture" => {
                 let (width, height) = (number("width")? as u32, number("height")? as u32);
-                let mut bytes = body.to_vec();
-                let (format, size) = match find("kind").as_deref() {
+                let kind = find("kind");
+                let mut bytes = if kind.as_deref() == Some("runs") { from_runs(body, width as usize * height as usize * 4)? } else { body.to_vec() };
+                let (format, size) = match kind.as_deref() {
                     Some("cells") => (DXGI_FORMAT_R8_UNORM, 1),
                     Some("curve") => (DXGI_FORMAT_R16G16B16A16_FLOAT, 8),
                     _ => {
@@ -356,6 +357,33 @@ fn find_file(folder: &Path, size: u64, pieces: &[u8]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Undoes `toRuns` of src/engine/export/recorder.ts: a length, then one pixel for all of it or each pixel.
+fn from_runs(runs: &[u8], size: usize) -> Result<Vec<u8>, &'static str> {
+    const DAMAGED: &str = "A picture is damaged";
+    if size > 8192 * 8192 * 4 {
+        return Err(DAMAGED);
+    }
+    let mut bytes = Vec::with_capacity(size);
+    let mut rest = runs;
+    while !rest.is_empty() {
+        let (head, after) = rest.split_first_chunk::<4>().ok_or(DAMAGED)?;
+        let head = u32::from_le_bytes(*head);
+        let length = (head & 0x7fff_ffff) as usize * 4;
+        if length > size - bytes.len() {
+            return Err(DAMAGED);
+        }
+        if head >> 31 == 1 {
+            let (pixel, after) = after.split_first_chunk::<4>().ok_or(DAMAGED)?;
+            bytes.extend_from_slice(&pixel.repeat(length / 4));
+            rest = after;
+        } else {
+            bytes.extend_from_slice(after.get(..length).ok_or(DAMAGED)?);
+            rest = &after[length..];
+        }
+    }
+    if bytes.len() == size { Ok(bytes) } else { Err(DAMAGED) }
 }
 
 fn multiply_opacity(pixels: &mut [u8]) {
@@ -599,6 +627,16 @@ mod tests {
         fs::remove_dir_all(path).unwrap();
     }
 
+    #[test]
+    fn runs_become_the_same_picture() {
+        let words = |w: &[u32]| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        let runs = words(&[0x8000_0005, 7, 2, 1, 2, 0x8000_0001, 9]);
+        assert_eq!(from_runs(&runs, 32).unwrap(), words(&[7, 7, 7, 7, 7, 1, 2, 9]));
+        assert!(from_runs(&runs, 28).is_err() && from_runs(&runs, 36).is_err());
+        assert!(from_runs(&runs[..runs.len() - 2], 32).is_err());
+        assert!(from_runs(&words(&[0x7fff_ffff, 1]), 32).is_err());
+    }
+
     /// Two seconds of nothing but a picture and a tone.
     fn export(codec: &str, sample_rate: u32) -> (PathBuf, Result<Saved, Error>) {
         let path = folder(&format!("export-{codec}-{sample_rate}"));
@@ -610,7 +648,7 @@ mod tests {
         let (send, receive) = sync_channel(3);
         let frames = (0..60).map(|i| {
             let half = (i + 1) as f32 / 60.0;
-            let values = vec![vec![0.0, 0.0], vec![0.0, 0.0], vec![half, half], vec![1.0], vec![1.0], vec![1.0]];
+            let values = vec![vec![0.0, 0.0], vec![0.0, 0.0], vec![half, half], vec![1.0], vec![1.0], vec![1.0], vec![1.0, 0.0, 1.0, 0.0]];
             Steps { close: vec![], open: vec![], video: vec![], targets: vec![], passes: vec![(0, 0, vec![1], values)], drop: vec![] }
         });
         send.send(Work::Frames(frames.collect(), HashMap::new())).unwrap();

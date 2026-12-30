@@ -42,31 +42,35 @@ import {
   trackAt,
   tracksHeight,
   xToTime,
+  type Rows,
   type TracksScene,
   type View,
 } from './drawTimeline';
-import { Group, Tool } from './controls';
+import { Tool } from './controls';
 import { timecode } from './format';
 import { Icon } from './Icon';
+import { LevelBox } from './MixerFader';
+import { LevelMeter } from './MixerMeter';
 
-const SIDE = 200;
+/** Width of the track heads, by page. */
+const SIDES: Record<Rows, number> = { cut: 232, edit: 258, sound: 230, small: 258 };
 /** Space before the start of a free timeline. */
-const MARGIN = 16;
-const OVERVIEW_HEIGHT = 76;
+const MARGIN = 2;
+const OVERVIEW_HEIGHT = 89;
 const EDGE = 7;
 const SNAP_PIXELS = 8;
 
 /** Shows the tools that are on in the accent colour. */
 const TOOLS =
-  '[&_.tool]:h-6 [&_.tool]:min-w-6 [&_.tool[aria-pressed=true]]:bg-raised [&_.tool[aria-pressed=true]]:text-mark';
+  '[&_.tool]:h-6 [&_.tool]:min-w-6 [&_.tool[aria-pressed=true]]:text-bright';
 
 function Pointers() {
   const tool = useEditor((s) => s.tool);
   return (
-    <>
+    <span className="flex gap-2 [&_.tool[aria-pressed=true]]:text-mark!">
       <Tool size={17} icon="pointer" label="Selection tool" shortcut="A" on={tool === 'select'} onClick={() => editor().set({ tool: 'select' })} />
       <Tool size={17} icon="blade" label="Blade tool" shortcut="B" on={tool === 'blade'} onClick={() => editor().set({ tool: 'blade' })} />
-    </>
+    </span>
   );
 }
 
@@ -126,66 +130,96 @@ function Zoom() {
   );
 }
 
+const Rule = () => <span className="mx-1 h-6 w-px shrink-0 bg-line" />;
+
+function Speaker() {
+  const muted = useEditor((s) => s.muted);
+  return <Tool size={18} icon={muted ? 'speakerOff' : 'speaker'} label={muted ? 'Unmute preview' : 'Mute preview'} on={!muted} onClick={() => editor().set({ muted: !muted })} />;
+}
+
 /** Every timeline tool in one strip, above a free timeline. */
-function ToolRow({ onFit }: { onFit(): void }) {
+function ToolRow({ onFit, low = false, sound = false }: { onFit(): void; low?: boolean; sound?: boolean }) {
   const ready = useEditor((s) => s.activeAsset !== null);
   const marked = useEditor((s) => !!s.project.markers?.length);
   const content = useEditor((s) => projectDuration(s.project) > 0);
   return (
-    <div role="toolbar" aria-label="Timeline tools" className={`flex h-7.5 shrink-0 items-center overflow-hidden border-b border-line ${TOOLS}`}>
-      <Group>
+    <div role="toolbar" aria-label="Timeline tools" className={`grid ${low ? 'h-10' : 'h-12.5'} shrink-0 grid-cols-[1fr_auto_1fr] items-center overflow-hidden border-b border-line px-3.5 ${TOOLS}`}>
+      <div className="flex">
+        <AddTrack />
+      </div>
+      <div className="flex items-center gap-2">
         <Pointers />
-      </Group>
-      <Group>
+        <Cuts />
+        <Rule />
         <Tool size={18} icon="insert" label="Insert selected media at playhead" disabled={!ready} onClick={() => editActive('insert')} />
         <Tool size={18} icon="append" label="Append selected media" disabled={!ready} onClick={() => editActive('append')} />
         <Tool size={18} icon="top" label="Place selected media on top" disabled={!ready} onClick={() => editActive('top')} />
-      </Group>
-      <Group>
-        <Cuts />
-      </Group>
-      <Group>
+        <Rule />
         <Snapping />
-      </Group>
-      <Group>
+        <Rule />
         <Tool size={16} icon="stepBack" label="Previous marker" shortcut="Shift+↑" disabled={!marked} onClick={() => toMarker(-1)} />
-        <Tool size={15} icon="marker" label="Add or remove marker" shortcut="M" onClick={toggleMarker} />
+        <span className="[&_.tool]:text-[#2e8ae6]">
+          <Tool size={15} icon="marker" label="Add or remove marker" shortcut="M" onClick={toggleMarker} />
+        </span>
         <Tool size={16} icon="stepForward" label="Next marker" shortcut="Shift+↓" disabled={!marked} onClick={() => toMarker(1)} />
-      </Group>
-      <Group>
-        <AddTrack />
-      </Group>
-      <div className="ml-auto flex h-full min-w-0 items-center gap-1 border-l border-black/70 px-2">
+        <Rule />
+        <Tool size={18} icon="fit" label="Zoom to fit the whole timeline" disabled={!content} onClick={onFit} />
         <Zoom />
-        <button className="h-6 px-1.5 hover:text-bright disabled:opacity-30" title="Zoom to fit the whole timeline" disabled={!content} onClick={onFit}>
-          Fit
-        </button>
+      </div>
+      <div className="flex justify-end">
+        {!sound && <Speaker />}
       </div>
     </div>
   );
 }
 
 /** The same tools beside the ruler, where the overview takes the space above. */
-function Toolbar() {
+function Toolbar({ side }: { side: number }) {
   return (
-    <div className={`flex shrink-0 items-center justify-between border-r border-b border-line px-1.5 ${TOOLS}`} style={{ width: SIDE, height: RULER_HEIGHT }}>
+    <div className={`flex shrink-0 items-center justify-between border-r border-b border-line px-2.5 ${TOOLS}`} style={{ width: side, height: RULER_HEIGHT }}>
       <Pointers />
-      <Snapping />
       <Cuts />
+      <Snapping />
+      <span className="[&_.tool]:text-[#2e8ae6]">
+        <Tool size={15} icon="marker" label="Add or remove marker" shortcut="M" onClick={toggleMarker} />
+      </span>
     </div>
   );
 }
 
-function Position() {
+function Position({ side }: { side: number }) {
   const text = useEditor((s) => timecode(s.playhead, s.project.settings.fps));
   return (
     <div
       aria-label="Playhead position"
-      className="grid shrink-0 place-items-center border-r border-b border-line text-[19px] leading-none text-bright tabular-nums"
-      style={{ width: SIDE, height: RULER_HEIGHT }}
+      className="grid shrink-0 place-items-center border-r border-b border-line text-[20px] leading-none text-ink tabular-nums"
+      style={{ width: side, height: RULER_HEIGHT }}
     >
       {text}
     </div>
+  );
+}
+
+/** The marked range beside the Fairlight tools and ruler. */
+function Marks({ side }: { side: number }) {
+  const { markIn, markOut } = useEditor((s) => s.project);
+  const { fps } = useEditor((s) => s.project.settings);
+  const length = useEditor((s) => projectDuration(s.project));
+  const [from, to] = [markIn ?? 0, markOut ?? length];
+  const rows = [
+    ['markIn', 'In', from],
+    ['markOut', 'Out', to],
+    ['timer', 'Length', Math.max(0, to - from)],
+  ] as const;
+  return (
+    <dl className="grid shrink-0 grid-rows-3 border-r border-line" style={{ width: side }}>
+      {rows.map(([icon, name, time]) => (
+        <div key={name} className="flex items-center gap-6 border-b border-line pl-8 text-ink">
+          <dt title={name} aria-label={name}><Icon name={icon} size={14} /></dt>
+          <dd className="tabular-nums">{timecode(time, fps)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -198,70 +232,108 @@ function trackId(tracks: readonly Track[], track: Track) {
   return `${LETTERS[track.kind]}${track.kind === 'audio' ? at + 1 : same.length - at}`;
 }
 
-function TrackHeader({ track, id, tall }: { track: Track; id: string; tall: boolean }) {
+function TrackHeader({ track, id, rows }: { track: Track; id: string; rows: Rows }) {
   const { commit } = editor();
   const toggle = (key: 'muted' | 'solo' | 'hidden') => () =>
     commit((p) => updateTrack(p, track.id, { [key]: !track[key] }));
   const count = track.clips.length;
-  const color = TRACK_COLORS[tall ? 'audio' : track.kind].edge;
-  const letter = 'grid size-5 place-items-center rounded-[2px] text-[11px] font-semibold';
+  const height = rowHeight(track, rows);
+  const cut = rows === 'cut';
+  const letter = 'grid size-4.5 place-items-center rounded-[2px] text-[10.5px] font-semibold';
+  const off = cut ? 'text-dim hover:text-bright' : 'bg-raised text-dim hover:text-bright';
+  const film = track.kind !== 'audio' && rows !== 'sound';
+  const buttons = (
+    <span className={`flex shrink-0 items-center ${cut ? 'gap-3' : 'gap-2'}`}>
+      {film && (
+        <button
+          className={`${letter} ${track.hidden ? 'text-mark' : 'text-ink hover:text-bright'}`}
+          onClick={toggle('hidden')}
+          aria-pressed={track.hidden}
+          title={track.hidden ? 'Show' : 'Hide'}
+          aria-label={`Hide ${track.name}`}
+        >
+          <Icon name={track.hidden ? 'eyeOff' : 'film'} size={16} />
+        </button>
+      )}
+      {track.kind !== 'text' && (
+        <>
+          <button
+            className={`${letter} ${track.solo ? 'bg-[#d9a93a] text-black' : off}`}
+            onClick={toggle('solo')}
+            aria-pressed={!!track.solo}
+            title={track.solo ? 'Turn solo off' : 'Solo'}
+            aria-label={`Solo ${track.name}`}
+          >
+            S
+          </button>
+          <button
+            className={`${letter} ${track.muted ? 'bg-mark text-white' : off}`}
+            onClick={toggle('muted')}
+            aria-pressed={track.muted}
+            title={track.muted ? 'Unmute' : 'Mute'}
+            aria-label={`Mute ${track.name}`}
+          >
+            M
+          </button>
+        </>
+      )}
+      {!count && (
+        <button
+          className="mini opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          onClick={() => commit((p) => removeTrack(p, track.id))}
+          title="Remove empty track"
+          aria-label={`Remove ${track.name}`}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </span>
+  );
+  if (cut) {
+    return (
+      <div className="group flex border-r border-b border-line bg-base" style={{ height }} title={track.name}>
+        <span className="flex min-w-0 flex-1 items-center justify-between px-3">
+          <span className="truncate text-dim">{track.name}</span>
+          {buttons}
+        </span>
+        <span className="grid w-7.5 shrink-0 place-items-center border-l border-line text-[11px]">{id}</span>
+      </div>
+    );
+  }
+  if (rows === 'sound') {
+    return (
+      <div className="group flex border-r border-b border-l-2 border-line bg-base" style={{ height, borderLeftColor: TRACK_COLORS.audio.edge }}>
+        <div className="grid min-w-0 flex-1 grid-rows-2 pl-4.5">
+          <span className="flex min-w-0 items-center border-b border-l border-line text-bright">
+            <span className="w-10 shrink-0 text-center">{id}</span>
+            <span className="flex h-full min-w-0 items-center border-l border-line pl-2.5"><span className="truncate" title={track.name}>{track.name}</span></span>
+          </span>
+          <span className="flex min-w-0 items-center justify-between border-l border-line px-2">
+            <LevelBox name={track.name} value={track.volume ?? 1} onEdit={(volume) => (p) => updateTrack(p, track.id, { volume })} />
+            {buttons}
+          </span>
+        </div>
+        <div className="grid w-9 place-items-center border-l border-line py-1.5"><LevelMeter trackId={track.id} className="h-full w-2.5 outline-1 outline-[#3a3b40]" /></div>
+      </div>
+    );
+  }
+  const one = height < 70;
   return (
     <div
-      className="group flex items-center gap-2 border-r border-b border-l-3 border-line bg-panel pr-1.5 pl-1.5"
-      style={{ height: rowHeight(track, tall), borderLeftColor: color }}
+      className="group relative overflow-hidden border-r border-b border-l-2 border-line bg-base pl-3.5"
+      style={{ height, borderLeftColor: TRACK_COLORS[track.kind].edge }}
     >
-      <span className="w-6 shrink-0 text-center font-semibold" style={{ color }}>{id}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-bright" title={track.name}>{track.name}</span>
-        {track.kind !== 'text' && (
-          <span className="block truncate text-[11px] text-dim">{count === 1 ? '1 clip' : `${count} clips`}</span>
-        )}
-      </span>
-      <span className="flex shrink-0 gap-0.5">
-        {!count && (
-          <button
-            className="mini opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-            onClick={() => commit((p) => removeTrack(p, track.id))}
-            title="Remove empty track"
-            aria-label={`Remove ${track.name}`}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        )}
-        {track.kind !== 'text' && (
-          <>
-            <button
-              className={`${letter} ${track.muted ? 'bg-alert text-black' : 'bg-raised hover:text-bright'}`}
-              onClick={toggle('muted')}
-              aria-pressed={track.muted}
-              title={track.muted ? 'Unmute' : 'Mute'}
-              aria-label={`Mute ${track.name}`}
-            >
-              M
-            </button>
-            <button
-              className={`${letter} ${track.solo ? 'bg-mark text-black' : 'bg-raised hover:text-bright'}`}
-              onClick={toggle('solo')}
-              aria-pressed={!!track.solo}
-              title={track.solo ? 'Turn solo off' : 'Solo'}
-              aria-label={`Solo ${track.name}`}
-            >
-              S
-            </button>
-          </>
-        )}
-        {track.kind !== 'audio' && (
-          <button
-            className={`${letter} ${track.hidden ? 'bg-alert text-black' : 'bg-raised hover:text-bright'}`}
-            onClick={toggle('hidden')}
-            aria-pressed={track.hidden}
-            title={track.hidden ? 'Show' : 'Hide'}
-            aria-label={`Hide ${track.name}`}
-          >
-            <Icon name={track.hidden ? 'eyeOff' : 'eye'} size={14} />
-          </button>
-        )}
-      </span>
+      <div className={`flex items-center gap-3.5 ${one ? 'h-full pr-2' : 'h-8 pl-9'}`}>
+        <span className="grid h-5 w-8 shrink-0 place-items-center rounded-[3px] border border-[#4b4c52] text-[11px] font-semibold text-bright">{id}</span>
+        {one && <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-bright">{track.name}</span>}
+        {buttons}
+      </div>
+      {!one && (
+        <div className="leading-[1.3]">
+          <span className="block truncate text-[12px] font-semibold text-bright" title={track.name}>{track.name}</span>
+          <span className="block truncate text-[11px] text-dim">{count === 1 ? '1 Clip' : `${count} Clips`}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -274,16 +346,20 @@ interface TimelineProps {
    * with an overview above. free: the playhead moves across the timeline.
    */
   mode: 'fixed' | 'free';
-  /** Shows only tracks that can carry sound, with tall waveforms. */
+  /** Shows only tracks that can carry sound, as waveforms. */
   audioOnly?: boolean;
+  /** Low rows, for a small timeline. */
+  small?: boolean;
 }
 
-export function Timeline({ mode, audioOnly = false }: TimelineProps) {
+export function Timeline({ mode, audioOnly = false, small = false }: TimelineProps) {
   const allTracks = useEditor((s) => s.project.tracks);
   const visible = (list: readonly Track[]) =>
     audioOnly ? list.filter((t) => t.kind !== 'text') : list;
   const halves = splitTracks(visible(allTracks));
   const fixed = mode === 'fixed';
+  const rows: Rows = audioOnly ? 'sound' : fixed ? 'cut' : small ? 'small' : 'edit';
+  const SIDE = SIDES[rows];
   const bar = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -292,7 +368,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
   const bodies = useRef<(HTMLCanvasElement | null)[]>([]);
   const overview = useRef<HTMLCanvasElement>(null);
   const overviewView = useRef<View>({ width: 0, scroll: 0, zoom: 1 });
-  const view = useRef<View>({ width: 0, scroll: -MARGIN, zoom: editor().zoom, tall: audioOnly });
+  const view = useRef<View>({ width: 0, scroll: -MARGIN, zoom: editor().zoom, rows });
   const overlay = useRef<Pick<TracksScene, 'guide' | 'drop'>>({ guide: null, drop: null });
   const redraw = useRef(() => {});
 
@@ -328,15 +404,15 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
       drawRuler(prepare(ruler.current!, v.width, RULER_HEIGHT), v, project, playhead);
       splitTracks(shown).forEach((tracks, i) => {
         const canvas = bodies.current[i]!;
-        const rows = tracksHeight(tracks, v.tall);
-        const height = Math.max(panes.current[i]!.clientHeight, rows);
+        const content = tracksHeight(tracks, v.rows);
+        const height = Math.max(panes.current[i]!.clientHeight, content);
         canvas.style.height = `${height}px`;
         // Picture tracks stand on the line in the middle.
         drawTracks(
           prepare(canvas, v.width, height),
           v,
           { project, tracks, playhead, selection, missing, ...overlay.current },
-          i ? 0 : height - rows,
+          i ? 0 : height - content,
           height,
         );
       });
@@ -404,8 +480,8 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
       const pane = panes.current[i]!.getBoundingClientRect();
       if (e.clientY < pane.top || e.clientY >= pane.bottom) continue;
       const rect = bodies.current[i]!.getBoundingClientRect();
-      const top = i ? 0 : rect.height - tracksHeight(tracks, audioOnly);
-      return trackAt(tracks, e.clientY - rect.top - top, audioOnly);
+      const top = i ? 0 : rect.height - tracksHeight(tracks, rows);
+      return trackAt(tracks, e.clientY - rect.top - top, rows);
     }
     return null;
   };
@@ -598,10 +674,10 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
   };
 
   return (
-    <section aria-label="Timeline" className="flex min-h-0 flex-col border-t border-line bg-base">
+    <section aria-label="Timeline" className="flex h-full min-h-0 flex-col bg-base">
       {fixed && (
       <div className="flex shrink-0 border-b border-line" style={{ height: OVERVIEW_HEIGHT }}>
-        <div className={`flex shrink-0 flex-col justify-center gap-1 border-r border-line px-1.5 ${TOOLS}`} style={{ width: SIDE }}>
+        <div className={`flex shrink-0 flex-col justify-center gap-1 border-r border-line px-3 ${TOOLS}`} style={{ width: SIDE }}>
           <span className="flex">
             <AddTrack named />
           </span>
@@ -620,15 +696,18 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
         </div>
       </div>
       )}
-      {!fixed && <ToolRow onFit={fit} />}
+      {!fixed && !audioOnly && <ToolRow onFit={fit} low={small} />}
       <div className="flex shrink-0 overflow-hidden">
-        {fixed ? <Toolbar /> : <Position />}
-        <canvas
-          ref={ruler}
-          className="block cursor-ew-resize touch-none"
-          style={{ height: RULER_HEIGHT }}
-          onPointerDown={pan}
-        />
+        {audioOnly ? <Marks side={SIDE} /> : fixed ? <Toolbar side={SIDE} /> : <Position side={SIDE} />}
+        <div className="min-w-0 flex-1">
+          {audioOnly && <ToolRow onFit={fit} sound />}
+          <canvas
+            ref={ruler}
+            className="block cursor-ew-resize touch-none bg-[#28292d]"
+            style={{ height: RULER_HEIGHT }}
+            onPointerDown={pan}
+          />
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         {halves.map((tracks, i) => (
@@ -637,7 +716,9 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
             ref={(el) => void (panes.current[i] = el)}
             role="group"
             aria-label={i ? 'Text and audio tracks' : 'Video tracks'}
-            className={`flex min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto bg-well [scrollbar-gutter:stable] ${i ? 'items-start border-t-7 border-line' : 'items-start [&>*]:mt-auto'}`}
+            // Fairlight stacks its rows from the top; elsewhere the halves share the height.
+            style={audioOnly && !i ? { flex: '0 1 auto', height: tracksHeight(tracks, rows), maxHeight: '50%' } : undefined}
+            className={`flex min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto bg-panel [scrollbar-gutter:stable] ${i ? 'items-start border-t-7 border-line' : 'items-start [&>*]:mt-auto'}`}
             onDragOver={(e) => {
               const { types } = e.dataTransfer;
               if (!types.includes(ASSET_MIME) && !types.includes('Files')) return;
@@ -650,7 +731,7 @@ export function Timeline({ mode, audioOnly = false }: TimelineProps) {
           >
             <div className="shrink-0" style={{ width: SIDE }}>
               {tracks.map((t) => (
-                <TrackHeader key={t.id} track={t} id={trackId(allTracks, t)} tall={audioOnly} />
+                <TrackHeader key={t.id} track={t} id={trackId(allTracks, t)} rows={rows} />
               ))}
             </div>
             <div className="min-w-0 flex-1">

@@ -4,6 +4,7 @@ import {
   grabStill,
   markRange,
   openPage,
+  playBackwards,
   toMarker,
   toggleMarker,
   removeSelection,
@@ -119,6 +120,7 @@ function menus(s: EditorState): [string, Item[]][] {
       null,
       { label: 'Previous Edit', keys: '↑', run: () => player.toEdit(-1), enabled: content },
       { label: 'Next Edit', keys: '↓', run: () => player.toEdit(1), enabled: content },
+      { label: 'Play Backwards', keys: 'J', run: playBackwards, enabled: content },
       { label: 'Go to Start', keys: 'Home', run: () => player.seek(0) },
       { label: 'Go to End', keys: 'End', run: () => player.toEnd(), enabled: content },
       null,
@@ -164,7 +166,7 @@ function Menu({ items, onClose }: { items: Item[]; onClose(): void }) {
               item.run();
             }}
             onPointerEnter={(e) => e.currentTarget.focus()}
-            className="flex h-6 w-full items-center pr-3 text-left outline-none focus:bg-mark focus:text-black focus:[&>span]:text-black disabled:opacity-40"
+            className="flex h-6 w-full items-center pr-3 text-left outline-none focus:bg-raised focus:text-bright disabled:opacity-40"
           >
             <span className="w-6 text-center">{item.checked && '✓'}</span>
             <span className="flex-1">{item.label}</span>
@@ -202,7 +204,7 @@ export function MenuBar() {
     <nav
       ref={bar}
       aria-label="Main menu"
-      className="flex h-7 items-center bg-chrome pr-3 pl-2"
+      className="flex h-7.25 items-center bg-chrome pr-3 pl-1.5 text-[12.5px]"
       onKeyDown={(e) => {
         if (open === null) return;
         if (e.key === 'Escape') close(open);
@@ -213,14 +215,14 @@ export function MenuBar() {
         e.stopPropagation();
       }}
     >
-      <Logo size={24} />
-      <h1 className="mr-2 ml-2 font-semibold text-bright">EliteCut</h1>
+      <Logo size={22} />
+      <h1 className="mr-1.5 ml-2">EliteCut</h1>
       {list.map(([name, items], i) => (
         <div key={name} className="relative">
           <button
             aria-haspopup="menu"
             aria-expanded={open === i}
-            className={`h-7 px-2 hover:text-bright ${open === i ? 'bg-raised text-bright' : ''}`}
+            className={`h-7.25 px-2 hover:text-bright ${open === i ? 'bg-raised text-bright' : ''}`}
             onClick={() => setOpen(open === i ? null : i)}
             onPointerEnter={() => open !== null && setOpen(i)}
           >
