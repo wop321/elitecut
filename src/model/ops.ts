@@ -1,3 +1,4 @@
+import { transformAt } from './look';
 import {
   SECOND,
   type Asset,
@@ -7,6 +8,7 @@ import {
   type TextStyle,
   type Track,
   type TrackKind,
+  type Transform,
   type Us,
 } from './types';
 
@@ -171,6 +173,35 @@ export function moveClips(p: Project, ids: readonly string[], delta: Us, trackId
   return place(deleteClips(p, ids), items, delta);
 }
 
+/** Stills have no source clock of their own, so their keyframes move with the start. */
+const shiftKeys = (c: Clip, by: Us): Partial<Clip> =>
+  c.keyframes ? { keyframes: c.keyframes.map((k) => ({ ...k, time: k.time + by })) } : {};
+
+/** The clip's transform at timeline time `t`. */
+export const clipTransform = (c: Clip, t: Us): Transform =>
+  transformAt(c.transform, c.keyframes, c.inPoint + t - c.start);
+
+/** Changes a clip's transform. A clip with keyframes gets one at `t`. */
+export function setTransform(c: Clip, t: Us, patch: Partial<Transform>): Clip {
+  if (!c.keyframes?.length) return { ...c, transform: { ...c.transform, ...patch } };
+  return addKeyframe(c, t, { ...clipTransform(c, t), ...patch });
+}
+
+export function addKeyframe(c: Clip, t: Us, transform = clipTransform(c, t)): Clip {
+  const time = c.inPoint + t - c.start;
+  const others = (c.keyframes ?? []).filter((k) => Math.abs(k.time - time) > 1000);
+  return { ...c, keyframes: [...others, { time, transform }].sort((a, b) => a.time - b.time) };
+}
+
+export function removeKeyframe(c: Clip, t: Us): Clip {
+  const time = c.inPoint + t - c.start;
+  const keyframes = (c.keyframes ?? []).filter((k) => Math.abs(k.time - time) > 1000);
+  // Without keyframes the clip keeps the look it had here.
+  return keyframes.length
+    ? { ...c, keyframes }
+    : { ...c, keyframes: undefined, transform: clipTransform(c, t) };
+}
+
 /** Moves one edge of a clip to timeline time `t`, within its source and neighbours. */
 export function trimClip(p: Project, id: string, edge: 'start' | 'end', t: Us): Project {
   const found = findClip(p, id);
@@ -188,7 +219,9 @@ export function trimClip(p: Project, id: string, edge: 'start' | 'end', t: Us): 
     const start = Math.max(lo, Math.min(t, clipEnd(clip) - min));
     const d = start - clip.start;
     return updateClips(p, [id], (c) =>
-      timed ? { ...c, start, inPoint: c.inPoint + d } : { ...c, start, outPoint: c.outPoint - d },
+      timed
+        ? { ...c, start, inPoint: c.inPoint + d }
+        : { ...c, start, outPoint: c.outPoint - d, ...shiftKeys(c, -d) },
     );
   }
   const next = track.clips[index + 1];
@@ -216,6 +249,7 @@ export function splitClips(p: Project, t: Us, ids: readonly string[] = []): Proj
       inPoint: timed ? hit.inPoint + head : 0,
       outPoint: timed ? hit.outPoint : clipDuration(hit) - head,
       transitionIn: undefined,
+      ...(timed ? {} : shiftKeys(hit, -head)),
     };
     return { ...track, clips: track.clips.flatMap((c) => (c === hit ? [left, right] : [c])) };
   });
@@ -237,7 +271,7 @@ export function snap(t: Us, points: readonly Us[], threshold: Us): Us | null {
 
 export function snapPoints(p: Project, exclude: readonly string[], playhead: Us): Us[] {
   const set = new Set(exclude);
-  const points = [0, playhead];
+  const points = [0, playhead, ...(p.markers ?? []).map((m) => m.time)];
   for (const t of p.tracks)
     for (const c of t.clips) if (!set.has(c.id)) points.push(c.start, clipEnd(c));
   return points;
@@ -268,27 +302,39 @@ export type InsertMode = 'insert' | 'append' | 'top';
  * insert: at `at`, pushing later clips along. append: after the last clip on the
  * main track. top: at `at` on the lowest higher track with room, or a new one.
  */
-export function editAsset(p: Project, asset: Asset, at: Us, mode: InsertMode) {
+export function editAsset(
+  p: Project,
+  asset: Asset,
+  at: Us,
+  mode: InsertMode,
+  range?: SourceRange,
+) {
   const kind: TrackKind = asset.kind === 'audio' ? 'audio' : 'video';
   const tracks = p.tracks.filter((t) => t.kind === kind);
   const main = tracks.at(-1);
-  if (!main) return insertAsset(p, asset, mode === 'append' ? 0 : at);
-  const length = asset.duration || STILL_DURATION;
+  if (!main) return insertAsset(p, asset, mode === 'append' ? 0 : at, undefined, range);
+  const length = range ? range.out - range.in : asset.duration || STILL_DURATION;
   if (mode === 'append') {
     const last = main.clips.at(-1);
-    return insertAsset(p, asset, last ? clipEnd(last) : 0, main.id);
+    return insertAsset(p, asset, last ? clipEnd(last) : 0, main.id, range);
   }
-  if (mode === 'insert') return insertAsset(openGap(p, main.id, at, length), asset, at, main.id);
+  if (mode === 'insert') return insertAsset(openGap(p, main.id, at, length), asset, at, main.id, range);
   const free = tracks
     .slice(0, -1)
     .findLast((t) => t.clips.every((c) => !overlaps(at, at + length, c.start, clipEnd(c))));
-  if (free) return insertAsset(p, asset, at, free.id);
+  if (free) return insertAsset(p, asset, at, free.id, range);
   const grown = addTrack(p, kind);
   const added = grown.tracks.find((t) => !p.tracks.includes(t))!;
-  return insertAsset(grown, asset, at, added.id);
+  return insertAsset(grown, asset, at, added.id, range);
 }
 
 const defaultTransform = () => ({ x: 0, y: 0, scale: 1, opacity: 1 });
+
+/** Part of an asset to use, from the source viewer's in and out points. */
+export interface SourceRange {
+  in: Us;
+  out: Us;
+}
 
 /** Adds an asset as a clip near `at`, creating a suitable track if there is none. */
 export function insertAsset(
@@ -296,6 +342,7 @@ export function insertAsset(
   asset: Asset,
   at: Us,
   trackId?: string,
+  range?: SourceRange,
 ): { project: Project; clipId: string } {
   const kind: TrackKind = asset.kind === 'audio' ? 'audio' : 'video';
   let project = p;
@@ -307,10 +354,11 @@ export function insertAsset(
     id: newId(),
     assetId: asset.id,
     start: Math.max(0, at),
-    inPoint: 0,
-    outPoint: asset.duration || STILL_DURATION,
+    inPoint: range?.in ?? 0,
+    outPoint: range?.out ?? (asset.duration || STILL_DURATION),
     volume: 1,
     transform: defaultTransform(),
+    ...(asset.grade && { grade: asset.grade }),
   };
   return { project: place(project, [{ clip, trackId: track.id }], 0), clipId: clip.id };
 }

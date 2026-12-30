@@ -1,15 +1,16 @@
 import { useEffect } from 'react';
+import { ColorPage } from '../pages/ColorPage';
+import { DeliverPage } from '../pages/DeliverPage';
+import { AudioPage, CutPage, EditPage } from '../pages/EditPages';
+import { EffectsPage } from '../pages/EffectsPage';
+import { MediaPage } from '../pages/MediaPage';
+import { PhotoPage } from '../pages/PhotoPage';
 import { importFiles } from '../state/media';
-import { editor, useEditor } from '../state/store';
-import { Meters, Mixer } from '../ui/Audio';
-import { Browser } from '../ui/Browser';
+import { editor, useEditor, type Page } from '../state/store';
 import { Dialogs } from '../ui/Dialogs';
 import { Icon } from '../ui/Icon';
-import { Inspector } from '../ui/Inspector';
 import { MenuBar } from '../ui/MenuBar';
 import { PageBar, PanelBar } from '../ui/PanelBar';
-import { Preview } from '../ui/Preview';
-import { Timeline } from '../ui/Timeline';
 import { handleKey } from './actions';
 
 const unsupported =
@@ -36,9 +37,19 @@ function Notice() {
   );
 }
 
+const PAGES: Record<Page, () => React.ReactNode> = {
+  media: MediaPage,
+  photo: PhotoPage,
+  cut: CutPage,
+  edit: EditPage,
+  effects: EffectsPage,
+  color: ColorPage,
+  audio: AudioPage,
+  deliver: DeliverPage,
+};
+
 export function App() {
-  const browser = useEditor((s) => s.browser);
-  const side = useEditor((s) => s.side);
+  const Current = PAGES[useEditor((s) => s.page)];
 
   useEffect(() => {
     const over = (e: DragEvent) => {
@@ -68,24 +79,13 @@ export function App() {
       </main>
     );
   }
-  const columns = [
-    browser && 'minmax(0,41fr)',
-    'minmax(0,55fr)',
-    side && 'clamp(210px,20vw,300px)',
-    'auto',
-  ].filter(Boolean);
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,46fr)_minmax(0,44fr)_auto]">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)_auto]">
       <MenuBar />
       <PanelBar />
-      <main className="grid min-h-0 gap-px bg-line" style={{ gridTemplateColumns: columns.join(' ') }}>
-        {browser && <Browser />}
-        <Preview />
-        {side === 'inspector' && <Inspector />}
-        {side === 'mixer' && <Mixer />}
-        <Meters />
+      <main className="min-h-0">
+        <Current />
       </main>
-      <Timeline />
       <PageBar />
       <Dialogs />
       <Notice />

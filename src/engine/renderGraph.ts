@@ -1,16 +1,26 @@
 import { clipDuration, clipEnd, findAsset, frameDuration } from '../model/ops';
-import type { Asset, Clip, Project, Us } from '../model/types';
+import { isNeutral, transformAt } from '../model/look';
+import type { Asset, Clip, Project, Transform, Us } from '../model/types';
 
 export interface Layer {
   clip: Clip;
   asset?: Asset;
   /** Time in the source media. */
   sourceTime: Us;
+  /** With keyframes applied. */
+  transform: Transform;
   opacity: number;
   /** Multiplies colour; used by dip-to-black. */
   brightness: number;
   /** Shows only the left part of the canvas up to this fraction. */
   wipe: number;
+}
+
+/** True when a layer shows its source exactly as recorded. */
+export function isUntouched(l: Layer): boolean {
+  const { x, y, scale } = l.transform;
+  const plain = !x && !y && scale === 1 && l.opacity === 1 && l.brightness === 1 && l.wipe === 1;
+  return plain && !l.clip.effects?.some((e) => e.enabled) && isNeutral(l.clip.grade);
 }
 
 /** A transition can never outlast the clip it introduces. */
@@ -26,10 +36,11 @@ export const transitionDuration = (c: Clip): Us =>
  */
 export function layersAt(p: Project, t: Us): Layer[] {
   const layers: Layer[] = [];
-  const push = (clip: Clip, extra: Partial<Layer>) => {
+  const push = (clip: Clip, extra: Partial<Omit<Layer, 'opacity'>>, fade = 1) => {
     const asset = findAsset(p, clip.assetId);
     if (!asset && !clip.text) return;
     let sourceTime = clip.inPoint + (t - clip.start);
+    const transform = transformAt(clip.transform, clip.keyframes, sourceTime);
     if (asset?.duration) {
       sourceTime = Math.min(sourceTime, asset.duration - frameDuration(p.settings));
     }
@@ -37,7 +48,8 @@ export function layersAt(p: Project, t: Us): Layer[] {
       clip,
       asset,
       sourceTime: Math.max(0, sourceTime),
-      opacity: clip.transform.opacity,
+      transform,
+      opacity: transform.opacity * fade,
       brightness: 1,
       wipe: 1,
       ...extra,
@@ -63,7 +75,7 @@ export function layersAt(p: Project, t: Us): Layer[] {
     switch (clip.transitionIn.type) {
       case 'crossfade':
         if (outgoing) push(outgoing, {});
-        push(clip, { opacity: clip.transform.opacity * progress });
+        push(clip, {}, progress);
         break;
       case 'wipe':
         if (outgoing) push(outgoing, {});

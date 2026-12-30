@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { player } from '../engine/player';
 import { updateTrack } from '../model/ops';
-import type { Track } from '../model/types';
+import type { Project, Track } from '../model/types';
 import { editor, useEditor } from '../state/store';
 import { Tool } from './controls';
 import { useGesture } from './Inspector';
@@ -10,7 +10,7 @@ import { useGesture } from './Inspector';
 const position = (db: number) => Math.max(0, Math.min(1, 1 - (Math.min(0, db) / -60) ** 0.75));
 const MARKS = [0, -5, -10, -15, -20, -30, -40, -50];
 
-export function Meters() {
+export function Meters({ transport = true }: { transport?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const muted = useEditor((s) => s.muted);
   const playing = useEditor((s) => s.playing);
@@ -62,52 +62,174 @@ export function Meters() {
         </div>
         <canvas ref={canvas} className="h-full min-w-0 flex-1 border border-black" />
       </div>
-      <div className="h-12 w-full border-t border-line" />
+      {transport && <div className="h-12 w-full border-t border-line" />}
     </section>
   );
 }
 
-function Fader({ track }: { track: Track }) {
-  const { begin, end, apply } = useGesture();
-  const volume = track.volume ?? 1;
+/** A small live meter for one track. */
+function TrackMeter({ trackId }: { trackId: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const playing = useEditor((s) => s.playing);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      const level = position(Math.max(...player.levels(trackId)));
+      ref.current!.style.transform = `scaleY(${level})`;
+      if (playing) frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [trackId, playing]);
   return (
-    <div className="flex w-16 shrink-0 flex-col items-center gap-2 border-r border-line py-3">
-      <Tool
-        icon={track.muted ? 'speakerOff' : 'speaker'}
-        label={`Mute ${track.name}`}
-        on={!track.muted}
-        onClick={() => editor().commit((p) => updateTrack(p, track.id, { muted: !track.muted }))}
-      />
-      <input
-        type="range"
-        aria-label={`${track.name} volume`}
-        className="min-h-0 w-6 flex-1 [direction:rtl] [writing-mode:vertical-lr]"
-        min={0}
-        max={2}
-        step={0.01}
-        value={volume}
-        onPointerDown={begin}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onDoubleClick={() => apply((p) => updateTrack(p, track.id, { volume: 1 }))}
-        onChange={(e) => {
-          const { valueAsNumber } = e.target;
-          apply((p) => updateTrack(p, track.id, { volume: valueAsNumber }));
-        }}
-      />
-      <span className="text-bright tabular-nums">{Math.round(volume * 100)}%</span>
-      <span className="w-full truncate px-1 text-center text-xs">{track.name}</span>
+    <div className="w-2 overflow-hidden bg-black">
+      <div ref={ref} className="h-full w-full origin-bottom bg-[#4fc06f]" />
     </div>
   );
 }
 
-export function Mixer() {
-  const tracks = useEditor((s) => s.project.tracks);
+interface FaderProps {
+  name: string;
+  value: number;
+  onEdit(value: number): (p: Project) => Project;
+  children?: ReactNode;
+}
+
+function Fader({ name, value, onEdit, children }: FaderProps) {
+  const { begin, end, apply } = useGesture();
   return (
-    <aside aria-label="Mixer" className="flex min-h-0 overflow-x-auto bg-panel">
+    <>
+      <div className="flex min-h-16 flex-1 gap-1.5">
+        <input
+          type="range"
+          aria-label={`${name} volume`}
+          className="h-full min-h-0 w-6 [direction:rtl] [writing-mode:vertical-lr]"
+          min={0}
+          max={2}
+          step={0.01}
+          value={value}
+          onPointerDown={begin}
+          onPointerUp={end}
+          onPointerCancel={end}
+          onDoubleClick={() => apply(onEdit(1))}
+          onChange={(e) => apply(onEdit(e.target.valueAsNumber))}
+        />
+        {children}
+      </div>
+      <span className="text-bright tabular-nums">{Math.round(value * 100)}%</span>
+      <span className="w-full truncate px-1 text-center text-xs">{name}</span>
+    </>
+  );
+}
+
+const BANDS = [
+  ['high', 'High'],
+  ['mid', 'Mid'],
+  ['low', 'Low'],
+] as const;
+
+interface KnobProps {
+  label: string;
+  name: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  text: string;
+  onEdit(value: number): (p: Project) => Project;
+}
+
+function Dial({ label, name, value, min, max, step, text, onEdit }: KnobProps) {
+  const { begin, end, apply } = useGesture();
+  return (
+    <label className="block w-full px-2 text-xs">
+      <span className="flex justify-between">
+        {label}
+        <span className="text-bright tabular-nums">{text}</span>
+      </span>
+      <input
+        type="range"
+        aria-label={`${name} ${label}`}
+        className="w-full"
+        {...{ min, max, step, value }}
+        onPointerDown={begin}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onDoubleClick={() => apply(onEdit(0))}
+        onChange={(e) => apply(onEdit(e.target.valueAsNumber))}
+      />
+    </label>
+  );
+}
+
+function Strip({ track, full }: { track: Track; full: boolean }) {
+  const set = (patch: Partial<Track>) => (p: Project) => updateTrack(p, track.id, patch);
+  const eq = track.eq ?? { low: 0, mid: 0, high: 0 };
+  const pan = track.pan ?? 0;
+  return (
+    <div className={`flex shrink-0 flex-col items-center gap-2 border-r border-line py-3 ${full ? 'w-26' : 'w-16'}`}>
+      {full && (
+        <>
+          {BANDS.map(([band, label]) => (
+            <Dial
+              key={band}
+              label={label}
+              name={track.name}
+              value={eq[band]}
+              min={-18}
+              max={18}
+              step={0.5}
+              text={`${eq[band] > 0 ? '+' : ''}${eq[band]} dB`}
+              onEdit={(v) => set({ eq: { ...eq, [band]: v } })}
+            />
+          ))}
+          <Dial
+            label="Pan"
+            name={track.name}
+            value={pan}
+            min={-1}
+            max={1}
+            step={0.05}
+            text={pan ? `${Math.round(Math.abs(pan) * 100)}${pan < 0 ? 'L' : 'R'}` : 'C'}
+            onEdit={(v) => set({ pan: v })}
+          />
+        </>
+      )}
+      <div className="flex gap-1">
+        {([['M', 'muted', 'Mute'], ['S', 'solo', 'Solo']] as const).map(([letter, key, name]) => (
+          <button
+            key={key}
+            aria-pressed={!!track[key]}
+            aria-label={`${name} ${track.name}`}
+            title={name}
+            onClick={() => editor().commit(set({ [key]: !track[key] }))}
+            className={`h-5.5 w-5.5 rounded-sm border border-black text-xs font-semibold ${
+              track[key] ? (key === 'solo' ? 'bg-[#e0c04a] text-black' : 'bg-mark text-white') : 'bg-raised'
+            }`}
+          >
+            {letter}
+          </button>
+        ))}
+      </div>
+      <Fader name={track.name} value={track.volume ?? 1} onEdit={(volume) => set({ volume })}>
+        <TrackMeter trackId={track.id} />
+      </Fader>
+    </div>
+  );
+}
+
+/** Full strips add an equalizer and pan. */
+export function Mixer({ full = false }: { full?: boolean }) {
+  const tracks = useEditor((s) => s.project.tracks);
+  const master = useEditor((s) => s.project.masterVolume ?? 1);
+  return (
+    <aside aria-label="Mixer" className="flex min-h-0 overflow-auto bg-panel">
       {tracks.filter((t) => t.kind !== 'text').map((t) => (
-        <Fader key={t.id} track={t} />
+        <Strip key={t.id} track={t} full={full} />
       ))}
+      <div className="flex w-16 shrink-0 flex-col items-center justify-end gap-2 py-3">
+        <Fader name="Main" value={master} onEdit={(v) => (p) => ({ ...p, masterVolume: v })} />
+      </div>
     </aside>
   );
 }

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  PAGES,
+  grabStill,
+  markRange,
+  openPage,
+  toMarker,
+  toggleMarker,
   removeSelection,
   selectAll,
   setTransition,
@@ -80,7 +86,21 @@ function menus(s: EditorState): [string, Item[]][] {
       { label: 'Dip to Black', run: () => setTransition('dip'), enabled: content },
       { label: 'Wipe', run: () => setTransition('wipe'), enabled: content },
     ]],
+    ['Mark', [
+      { label: 'Add or Remove Marker', keys: 'M', run: toggleMarker },
+      { label: 'Previous Marker', keys: 'Shift+↑', run: () => toMarker(-1), enabled: !!s.project.markers?.length },
+      { label: 'Next Marker', keys: 'Shift+↓', run: () => toMarker(1), enabled: !!s.project.markers?.length },
+      { label: 'Remove All Markers', run: () => s.commit((p) => ({ ...p, markers: [] })), enabled: !!s.project.markers?.length },
+      null,
+      { label: 'Mark In', keys: 'I', run: () => markRange('in') },
+      { label: 'Mark Out', keys: 'O', run: () => markRange('out') },
+      { label: 'Clear In and Out', keys: 'Alt+X', run: () => markRange('clear') },
+    ]],
     ['View', [
+      { label: 'Effects Library', run: browser('effects'), checked: s.browser === 'effects' },
+      { label: 'Bypass Color and Effects', run: () => set({ bypass: !s.bypass }), checked: s.bypass },
+      { label: 'Grab Still', run: () => void grabStill(), enabled: content },
+      null,
       { label: 'Media Pool', run: browser('media'), checked: s.browser === 'media' },
       { label: 'Transitions', run: browser('transitions'), checked: s.browser === 'transitions' },
       { label: 'Titles', run: browser('titles'), checked: s.browser === 'titles' },
@@ -101,6 +121,12 @@ function menus(s: EditorState): [string, Item[]][] {
       null,
       { label: 'Mute Preview', run: () => set({ muted: !s.muted }), checked: s.muted },
     ]],
+    ['Workspace', PAGES.map(([page, label], i) => ({
+      label,
+      keys: `Shift+${i + 1}`,
+      run: () => openPage(page),
+      checked: s.page === page,
+    }))],
     ['Help', [{ label: 'Keyboard Shortcuts', run: () => set({ dialog: 'shortcuts' }) }]],
   ];
 }
@@ -184,7 +210,7 @@ export function MenuBar() {
         e.stopPropagation();
       }}
     >
-      <Logo />
+      <Logo size={24} />
       <h1 className="mr-2 ml-2.5">EliteCut</h1>
       {list.map(([name, items], i) => (
         <div key={name} className="relative">
@@ -211,6 +237,6 @@ function useEditorMenus(): EditorState {
   useEditor((s) => s.browser);
   useEditor((s) => s.side);
   useEditor((s) => s.playing);
-  useEditor((s) => `${s.snapping}${s.loop}${s.muted}${s.safeAreas}${s.past.length}/${s.future.length}`);
+  useEditor((s) => `${s.snapping}${s.loop}${s.muted}${s.safeAreas}${s.bypass}${s.page}${s.past.length}/${s.future.length}`);
   return editor();
 }

@@ -6,6 +6,7 @@ import { transitionDuration } from './renderGraph';
 
 export interface AudioSegment {
   assetId: string;
+  trackId: string;
   start: Us;
   end: Us;
   sourceStart: Us;
@@ -17,28 +18,77 @@ export interface AudioSegment {
 /** Everything audible. Transitions fade the outgoing clip into the incoming one. */
 export function audioSegments(p: Project): AudioSegment[] {
   const segments: AudioSegment[] = [];
+  const solo = p.tracks.some((t) => t.solo);
   for (const track of p.tracks) {
-    if (track.muted) continue;
+    if (track.muted || (solo && !track.solo)) continue;
     track.clips.forEach((clip, i) => {
       const asset = findAsset(p, clip.assetId);
-      const volume = clip.volume * (track.volume ?? 1);
-      if (!asset?.hasAudio || volume <= 0) return;
+      if (!asset?.hasAudio || clip.volume <= 0) return;
       const next = track.clips[i + 1];
       const end = clipEnd(clip);
       const spare = asset.duration - clip.outPoint;
       const tail = next?.start === end ? Math.min(transitionDuration(next), Math.max(0, spare)) : 0;
       segments.push({
         assetId: asset.id,
+        trackId: track.id,
         start: clip.start,
         end: end + tail,
         sourceStart: clip.inPoint,
-        volume,
+        volume: clip.volume,
         fadeIn: transitionDuration(clip),
         fadeOut: tail,
       });
     });
   }
   return segments;
+}
+
+/** One mixer strip per track: equalizer, pan, then level, into a master level. */
+export class MixGraph {
+  private strips = new Map<string, { eq: BiquadFilterNode[]; pan: StereoPannerNode; out: GainNode }>();
+  private master: GainNode;
+
+  constructor(private ctx: BaseAudioContext, dest: AudioNode) {
+    this.master = ctx.createGain();
+    this.master.connect(dest);
+  }
+
+  private strip(trackId: string) {
+    let strip = this.strips.get(trackId);
+    if (!strip) {
+      const { ctx } = this;
+      const filter = (type: BiquadFilterType, frequency: number) =>
+        new BiquadFilterNode(ctx, { type, frequency, Q: 0.8 });
+      const eq = [filter('lowshelf', 180), filter('peaking', 1200), filter('highshelf', 5000)];
+      const pan = ctx.createStereoPanner();
+      const out = ctx.createGain();
+      eq[0].connect(eq[1]).connect(eq[2]).connect(pan).connect(out).connect(this.master);
+      strip = { eq, pan, out };
+      this.strips.set(trackId, strip);
+    }
+    return strip;
+  }
+
+  input = (trackId: string): AudioNode => this.strip(trackId).eq[0];
+  output = (trackId: string): AudioNode => this.strip(trackId).out;
+
+  /** Applies mixer settings, gliding when already playing. */
+  update(p: Project, glide = 0) {
+    const set = (param: AudioParam, value: number) => {
+      if (glide) param.setTargetAtTime(value, this.ctx.currentTime, glide);
+      else param.value = value;
+    };
+    set(this.master.gain, p.masterVolume ?? 1);
+    for (const t of p.tracks) {
+      if (t.kind === 'text') continue;
+      const { eq, pan, out } = this.strip(t.id);
+      set(eq[0].gain, t.eq?.low ?? 0);
+      set(eq[1].gain, t.eq?.mid ?? 0);
+      set(eq[2].gain, t.eq?.high ?? 0);
+      set(pan.pan, t.pan ?? 0);
+      set(out.gain, t.volume ?? 1);
+    }
+  }
 }
 
 function gainAt(s: AudioSegment, t: Us): number {
@@ -99,7 +149,7 @@ export class AudioPlayback {
 
   constructor(
     private ctx: AudioContext,
-    private dest: AudioNode,
+    private mix: MixGraph,
     private pool: MediaPool,
     project: Project,
     private origin: Us,
@@ -117,10 +167,10 @@ export class AudioPlayback {
   }
 
   private async run(s: AudioSegment) {
-    const { ctx, dest, origin, at } = this;
+    const { ctx, mix, origin, at } = this;
     await this.waitUntil(at + (s.start - origin) / 1e6);
     if (this.stopped) return;
-    const fader = createFader(ctx, dest, s, origin, at);
+    const fader = createFader(ctx, mix.input(s.trackId), s, origin, at);
     this.nodes.add(fader);
     const skip = Math.max(0, origin - s.start);
     const sink = await this.pool.audioSink(s.assetId);
@@ -145,6 +195,9 @@ export class AudioPlayback {
   }
 }
 
+/** Filters need a moment of earlier sound to settle, or chunk edges would click. */
+const PRE_ROLL_SECONDS = 0.1;
+
 /** Renders one stretch of the timeline's audio, as planar stereo samples. */
 export async function mixAudio(
   pool: MediaPool,
@@ -153,14 +206,17 @@ export async function mixAudio(
   frames: number,
 ): Promise<Float32Array<ArrayBuffer>> {
   const { sampleRate } = project.settings;
-  const ctx = new OfflineAudioContext(2, frames, sampleRate);
-  const origin = (startFrame / sampleRate) * 1e6;
-  const end = origin + (frames / sampleRate) * 1e6;
+  const lead = Math.min(startFrame, Math.round(PRE_ROLL_SECONDS * sampleRate));
+  const ctx = new OfflineAudioContext(2, lead + frames, sampleRate);
+  const mix = new MixGraph(ctx, ctx.destination);
+  mix.update(project);
+  const origin = ((startFrame - lead) / sampleRate) * 1e6;
+  const end = origin + ((lead + frames) / sampleRate) * 1e6;
   await Promise.all(
     audioSegments(project)
       .filter((s) => s.start < end && s.end > origin)
       .map(async (s) => {
-        const fader = createFader(ctx, ctx.destination, s, origin, 0);
+        const fader = createFader(ctx, mix.input(s.trackId), s, origin, 0);
         const sink = await pool.audioSink(s.assetId);
         const from = (s.sourceStart + Math.max(0, origin - s.start)) / 1e6;
         const to = (s.sourceStart + Math.min(end, s.end) - s.start) / 1e6;
@@ -169,7 +225,7 @@ export async function mixAudio(
   );
   const mixed = await ctx.startRendering();
   const out = new Float32Array(frames * 2);
-  out.set(mixed.getChannelData(0), 0);
-  out.set(mixed.getChannelData(1), frames);
+  out.set(mixed.getChannelData(0).subarray(lead), 0);
+  out.set(mixed.getChannelData(1).subarray(lead), frames);
   return out;
 }

@@ -1,11 +1,14 @@
 import { PEAKS_PER_SECOND, getVisuals } from '../engine/assetVisuals';
 import { transitionDuration } from '../engine/renderGraph';
-import { clipDuration, clipEnd, findAsset } from '../model/ops';
-import type { Clip, Project, Track, TrackKind, Us } from '../model/types';
+import { clipDuration, clipEnd, findAsset, projectDuration } from '../model/ops';
+import { isNeutral } from '../model/look';
+import type { Clip, Marker, Project, Track, TrackKind, Us } from '../model/types';
 import { timecode } from './format';
 
 export const RULER_HEIGHT = 30;
-export const ROW_HEIGHT: Record<TrackKind, number> = { video: 58, audio: 46, text: 34 };
+const ROW_HEIGHT: Record<TrackKind, number> = { video: 58, audio: 46, text: 34 };
+/** Tall rows give the Audio page room for waveforms. */
+export const rowHeight = (t: Track, tall = false) => (tall ? 92 : ROW_HEIGHT[t.kind]);
 
 const COLORS: Record<TrackKind, { fill: string; wave: string; overview: string }> = {
   video: { fill: '#36506e', wave: '#a9c6e6', overview: '#5b84b1' },
@@ -16,6 +19,7 @@ const FAMILY = '"Open Sans Variable", "Segoe UI", sans-serif';
 const FONT = `12px ${FAMILY}`;
 const PLAYHEAD = '#c9c9cf';
 const SELECTED = '#e5533d';
+const MARKER = '#4a90e2';
 
 export interface View {
   width: number;
@@ -23,18 +27,19 @@ export interface View {
   scroll: number;
   /** Pixels per second. */
   zoom: number;
+  tall?: boolean;
 }
 
 export const timeToX = (t: Us, v: View) => (t / 1e6) * v.zoom - v.scroll;
 export const xToTime = (x: number, v: View): Us => Math.round(((x + v.scroll) / v.zoom) * 1e6);
 
-export const tracksHeight = (tracks: readonly Track[]) =>
-  tracks.reduce((sum, t) => sum + ROW_HEIGHT[t.kind], 0);
+export const tracksHeight = (tracks: readonly Track[], tall?: boolean) =>
+  tracks.reduce((sum, t) => sum + rowHeight(t, tall), 0);
 
-export function trackAt(tracks: readonly Track[], y: number): Track | null {
+export function trackAt(tracks: readonly Track[], y: number, tall?: boolean): Track | null {
   let top = 0;
   for (const t of tracks) {
-    top += ROW_HEIGHT[t.kind];
+    top += rowHeight(t, tall);
     if (y < top) return y >= 0 ? t : null;
   }
   return null;
@@ -89,8 +94,38 @@ function drawHandle(ctx: CanvasRenderingContext2D, x: number, height: number) {
   ctx.fillRect(Math.round(x) - 0.5, 8, 1.5, height);
 }
 
-export function drawRuler(ctx: CanvasRenderingContext2D, v: View, playhead: Us, fps: number) {
-  drawTicks(ctx, v, fps, 21);
+function drawMarkers(ctx: CanvasRenderingContext2D, v: View, markers: readonly Marker[] = []) {
+  ctx.fillStyle = MARKER;
+  for (const m of markers) {
+    const x = timeToX(m.time, v);
+    if (x < -8 || x > v.width + 8) continue;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, 0);
+    ctx.lineTo(x + 5, 0);
+    ctx.lineTo(x + 5, 8);
+    ctx.lineTo(x, 13);
+    ctx.lineTo(x - 5, 8);
+    ctx.fill();
+  }
+}
+
+/** Highlights the marked range, if there is one. */
+function drawRange(ctx: CanvasRenderingContext2D, v: View, p: Project, height: number) {
+  if (p.markIn === undefined && p.markOut === undefined) return;
+  const from = Math.max(0, timeToX(p.markIn ?? 0, v));
+  const to = Math.min(v.width, timeToX(p.markOut ?? projectDuration(p), v));
+  if (to <= from) return;
+  ctx.fillStyle = 'rgba(74,144,226,.22)';
+  ctx.fillRect(from, 0, to - from, height);
+  ctx.fillStyle = MARKER;
+  ctx.fillRect(from, 0, 2, height);
+  ctx.fillRect(to - 2, 0, 2, height);
+}
+
+export function drawRuler(ctx: CanvasRenderingContext2D, v: View, project: Project, playhead: Us) {
+  drawRange(ctx, v, project, RULER_HEIGHT);
+  drawTicks(ctx, v, project.settings.fps, 21);
+  drawMarkers(ctx, v, project.markers);
   drawHandle(ctx, timeToX(playhead, v), RULER_HEIGHT);
 }
 
@@ -105,7 +140,9 @@ export function drawOverview(
   const from = Math.max(0, timeToX(window.from, v));
   ctx.fillStyle = 'rgba(255,255,255,.05)';
   ctx.fillRect(from, 0, timeToX(window.to, v) - from, height);
+  drawRange(ctx, v, project, height);
   drawTicks(ctx, v, project.settings.fps, 14);
+  drawMarkers(ctx, v, project.markers);
   const top = 28;
   const row = Math.min(14, (height - top - 4) / project.tracks.length);
   project.tracks.forEach((track, i) => {
@@ -158,7 +195,7 @@ function drawClip(
 ) {
   const x = timeToX(clip.start, v);
   const w = Math.max(2, (clipDuration(clip) / 1e6) * v.zoom - 1);
-  const h = ROW_HEIGHT[track.kind] - 5;
+  const h = rowHeight(track, v.tall) - 5;
   const from = Math.max(0, x);
   const to = Math.min(v.width, x + w);
   const asset = findAsset(p, clip.assetId);
@@ -173,7 +210,7 @@ function drawClip(
   ctx.fillRect(from, y, to - from, h);
 
   const labelHeight = track.kind === 'text' ? h : 17;
-  if (visuals?.thumbs.length) {
+  if (visuals?.thumbs.length && !v.tall) {
     const top = y + labelHeight;
     const th = h - labelHeight;
     const tw = Math.max(12, th * visuals.thumbAspect);
@@ -184,7 +221,7 @@ function drawClip(
     }
   }
   if (visuals?.peaks) {
-    const wave = track.kind === 'audio' ? h - labelHeight - 2 : 12;
+    const wave = track.kind === 'audio' || v.tall ? h - labelHeight - 2 : 12;
     ctx.fillStyle = color.wave;
     ctx.globalAlpha = track.muted ? 0.25 : 0.85;
     drawWave(ctx, visuals.peaks, clip, v, from, to, y + h - wave, wave);
@@ -201,12 +238,25 @@ function drawClip(
     ctx.fill();
   }
 
+  for (const k of clip.keyframes ?? []) {
+    const kx = timeToX(clip.start + k.time - clip.inPoint, v);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.moveTo(kx, y + h - 11);
+    ctx.lineTo(kx + 5, y + h - 6);
+    ctx.lineTo(kx, y + h - 1);
+    ctx.lineTo(kx - 5, y + h - 6);
+    ctx.fill();
+  }
+
   if (w > 24) {
     ctx.fillStyle = '#fff';
     ctx.font = FONT;
     ctx.textBaseline = 'middle';
     const name = clip.text ? clip.text.content.replaceAll('\n', ' ') : (asset?.name ?? '');
-    ctx.fillText(name, Math.max(x, 0) + 7, y + labelHeight / 2 + 0.5);
+    const tags = [clip.effects?.length && 'fx', !isNeutral(clip.grade) && 'color'].filter(Boolean);
+    const label = tags.length ? `${name}  [${tags.join(', ')}]` : name;
+    ctx.fillText(label, Math.max(x, 0) + 7, y + labelHeight / 2 + 0.5);
   }
   if (selected) {
     ctx.strokeStyle = SELECTED;
@@ -220,6 +270,8 @@ function drawClip(
 
 export interface TracksScene {
   project: Project;
+  /** The tracks to show, in order. */
+  tracks: readonly Track[];
   selection: string[];
   missing: string[];
   playhead: Us;
@@ -232,8 +284,8 @@ export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: Tracks
   const { project, playhead, guide, drop } = scene;
   const selection = new Set(scene.selection);
   let y = 0;
-  for (const track of project.tracks) {
-    const h = ROW_HEIGHT[track.kind];
+  for (const track of scene.tracks) {
+    const h = rowHeight(track, v.tall);
     ctx.fillStyle = drop?.trackId === track.id ? '#303038' : '#242429';
     ctx.fillRect(0, y, v.width, h - 1);
     if (track.hidden) ctx.globalAlpha = 0.4;
@@ -244,6 +296,10 @@ export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: Tracks
     }
     ctx.globalAlpha = 1;
     y += h;
+  }
+  for (const m of project.markers ?? []) {
+    ctx.fillStyle = 'rgba(74,144,226,.5)';
+    ctx.fillRect(Math.round(timeToX(m.time, v)), 0, 1, y);
   }
   if (guide !== null) {
     ctx.fillStyle = '#ffffff';

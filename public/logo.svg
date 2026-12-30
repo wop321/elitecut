@@ -1,14 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="EliteCut">
-  <defs>
-    <clipPath id="arm"><rect x="76" y="188" width="380" height="72" rx="16"/></clipPath>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="#141618"/>
-  <!-- Back: clapper arm, tilted open from the board's top-left corner. Gaps are the dark stripes. -->
-  <g transform="translate(20 0) rotate(-20 76 260)" clip-path="url(#arm)" fill="#e8eaec">
-    <path d="M60 188h74l-30 72H60zM160 188h52l-30 72h-52zM238 188h156l-30 72H208zM420 188h56v72h-86z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img">
+  <title>EliteCut</title>
+  <defs><clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath></defs>
+  <g clip-path="url(#tile)">
+    <!-- Board, then the clapper bar across the full width -->
+    <rect y="127" width="512" height="385" fill="#f2c14e"/>
+    <rect width="512" height="128" fill="#141618"/>
+    <path d="M-90 0h74l64 64-64 64h-74l64-64zM58 0h74l64 64-64 64h-74l64-64zM206 0h74l64 64-64 64h-74l64-64zM354 0h74l64 64-64 64h-74l64-64z" fill="#e8eaec"/>
+    <!-- Diagonal lightning bolt -->
+    <polygon points="337.2,153.9 411.9,197.0 299.6,297.4 348.0,325.3 118.8,457.8 235.0,341.5 169.3,303.6" fill="#141618"/>
   </g>
-  <!-- Middle: lightning, over the arm and behind the board -->
-  <path d="M270 44h70l-34 98h58L236 340l26-128h-60z" fill="#f2c14e" stroke="#141618" stroke-width="26" paint-order="stroke"/>
-  <!-- Front: board -->
-  <rect x="76" y="276" width="360" height="172" rx="28" fill="#e8eaec"/>
 </svg>

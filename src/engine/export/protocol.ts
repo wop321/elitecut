@@ -1,4 +1,7 @@
-import type { Project } from '../../model/types';
+import type { Project, Us } from '../../model/types';
+
+export type VideoFormat = 'avc' | 'hevc' | 'av1' | 'vp9';
+export type ExportQuality = 'low' | 'medium' | 'high';
 
 export interface ExportRequest {
   type: 'start';
@@ -6,6 +9,11 @@ export interface ExportRequest {
   files: [assetId: string, file: File][];
   width: number;
   height: number;
+  range: { start: Us; end: Us };
+  format: VideoFormat;
+  quality: ExportQuality;
+  /** Copy unedited H.264 footage instead of encoding it again. */
+  smart: boolean;
   /** Total audio sample frames, or 0 for a silent timeline. */
   audioFrames: number;
 }
@@ -21,6 +29,6 @@ export type ToWorker = ExportRequest | AudioReply;
 
 export type FromWorker =
   | { type: 'need-audio'; startFrame: number; frames: number }
-  | { type: 'progress'; frame: number; total: number }
+  | { type: 'progress'; frame: number; total: number; copied: number }
   | { type: 'done'; buffer: ArrayBuffer; mimeType: string }
   | { type: 'error'; message: string };

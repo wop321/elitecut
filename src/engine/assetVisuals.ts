@@ -35,13 +35,16 @@ const idle = () =>
 
 /** Queues thumbnails and a waveform for an asset, one asset at a time. */
 export function buildVisuals(pool: MediaPool, asset: Asset) {
-  queue = queue.then(async () => {
+  const run = async () => {
     try {
       await build(pool, asset);
     } catch (e) {
       if (pool.has(asset.id)) console.error(`No preview for ${asset.name}`, e);
     }
-  });
+  };
+  // Images are quick, so they need not wait behind long videos.
+  if (asset.kind === 'image') void run();
+  else queue = queue.then(run);
 }
 
 export const dropVisuals = (assetId: string) => visuals.delete(assetId);

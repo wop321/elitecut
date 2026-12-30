@@ -1,7 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ASSET_MIME, addAsset, addTitle, editActive, setTransition } from '../app/actions';
+import { ASSET_MIME, addAsset, addEffect, addTitle, editActive, setTransition } from '../app/actions';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
-import type { Asset, TextStyle, TransitionType } from '../model/types';
+import { EFFECTS } from '../model/look';
+import type { Asset, EffectType, TextStyle, TransitionType } from '../model/types';
 import { deleteAsset, importFiles } from '../state/media';
 import { editor, useEditor } from '../state/store';
 import { Group, Tool } from './controls';
@@ -9,7 +10,7 @@ import { clock } from './format';
 import { Icon, type IconName } from './Icon';
 import { pickFiles } from './MenuBar';
 
-function Thumb({ asset }: { asset: Asset }) {
+export function Thumb({ asset }: { asset: Asset }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [version, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => onVisuals(redraw), []);
@@ -73,7 +74,7 @@ function Item({ asset, grid }: { asset: Asset; grid: boolean }) {
   );
 }
 
-function MediaPool() {
+export function MediaPool() {
   const assets = useEditor((s) => s.project.assets);
   const activeAsset = useEditor((s) => s.activeAsset);
   const [grid, setGrid] = useState(true);
@@ -219,7 +220,7 @@ function TitleCard({ name, style, at }: { name: string; style: Partial<TextStyle
   );
 }
 
-function EditRow() {
+export function EditRow() {
   const ready = useEditor((s) => s.activeAsset !== null);
   const content = useEditor((s) => s.project.tracks.some((t) => t.clips.length > 0));
   return (
@@ -235,6 +236,25 @@ function EditRow() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** One-click effects for the selected clip. */
+export function EffectsShelf() {
+  return (
+    <Shelf title="Effects">
+      {(Object.keys(EFFECTS) as EffectType[]).map((type) => (
+        <button
+          key={type}
+          onClick={() => addEffect(type)}
+          title={`Add ${EFFECTS[type].name} to the selected clip`}
+          className="flex h-10 items-center gap-2 rounded-sm bg-well px-3 hover:bg-raised hover:text-bright"
+        >
+          <Icon name="effects" size={16} />
+          {EFFECTS[type].name}
+        </button>
+      ))}
+    </Shelf>
   );
 }
 
@@ -255,6 +275,7 @@ export function Browser() {
           ))}
         </Shelf>
       )}
+      {browser === 'effects' && <EffectsShelf />}
       {browser === 'titles' && (
         <Shelf title="Titles">
           {TITLES.map(([name, style, at]) => (

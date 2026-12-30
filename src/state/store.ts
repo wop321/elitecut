@@ -1,8 +1,10 @@
 import { create } from 'zustand';
-import { createProject, findClip } from '../model/ops';
+import { createProject, findClip, type SourceRange } from '../model/ops';
 import type { Project, Us } from '../model/types';
 
 const HISTORY_LIMIT = 200;
+
+export type Page = 'media' | 'photo' | 'cut' | 'edit' | 'effects' | 'color' | 'audio' | 'deliver';
 
 export interface EditorState {
   project: Project;
@@ -19,15 +21,23 @@ export interface EditorState {
   notice: string | null;
   dialog: 'export' | 'settings' | 'shortcuts' | null;
   /** Panel in the top left. */
-  browser: 'media' | 'transitions' | 'titles' | null;
+  browser: 'media' | 'transitions' | 'titles' | 'effects' | null;
   /** Panel in the top right. */
   side: 'inspector' | 'mixer' | null;
   /** Media selected in the pool. */
   activeAsset: string | null;
+  /** In and out points set in the source viewer. */
+  sourceRange: ({ assetId: string } & SourceRange) | null;
   loop: boolean;
   /** Mutes the preview only, never the export. */
   muted: boolean;
   safeAreas: boolean;
+  /** Fraction of full resolution used by the preview. */
+  previewScale: number;
+  /** Previews clips without effects and grades. */
+  bypass: boolean;
+  page: Page;
+  tool: 'select' | 'blade';
   saved: boolean;
 
   /** Applies an edit as one undo step. */
@@ -66,9 +76,14 @@ export const useEditor = create<EditorState>()((set) => ({
   browser: 'media',
   side: null,
   activeAsset: null,
+  sourceRange: null,
   loop: false,
   muted: false,
   safeAreas: false,
+  previewScale: 1,
+  bypass: false,
+  page: 'cut',
+  tool: 'select',
   saved: true,
 
   commit: (edit) =>

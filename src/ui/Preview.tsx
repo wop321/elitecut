@@ -1,7 +1,8 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { player } from '../engine/player';
 import { layersAt } from '../engine/renderGraph';
-import { findClip, projectDuration, updateClips } from '../model/ops';
+import { clipTransform, findClip, projectDuration, setTransform, updateClips } from '../model/ops';
+import { grabStill, markRange, toggleMarker } from '../app/actions';
 import { editor, useEditor } from '../state/store';
 import { timecode } from './format';
 import { Group, Tool } from './controls';
@@ -49,6 +50,9 @@ function Transport() {
       <div className="flex flex-1">
         <Tool icon="stepBack" label="Back one frame" shortcut="←" onClick={() => player.step(-1)} />
         <Tool icon="stepForward" label="Forward one frame" shortcut="→" onClick={() => player.step(1)} />
+        <Tool icon="markIn" label="Mark in" shortcut="I" onClick={() => markRange('in')} />
+        <Tool icon="markOut" label="Mark out" shortcut="O" onClick={() => markRange('out')} />
+        <Tool icon="marker" label="Add or remove marker" shortcut="M" size={18} onClick={toggleMarker} />
       </div>
       <div className="flex gap-2.5">
         <Tool size={24} icon="prevEdit" label="Previous edit" shortcut="↑" onClick={() => player.toEdit(-1)} />
@@ -75,16 +79,18 @@ function Transport() {
 }
 
 export function Preview() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
   const outlineRef = useRef<HTMLDivElement>(null);
   const settings = useEditor((s) => s.project.settings);
   const playing = useEditor((s) => s.playing);
   const selection = useEditor((s) => s.selection);
   const safeAreas = useEditor((s) => s.safeAreas);
+  const bypass = useEditor((s) => s.bypass);
+  const previewScale = useEditor((s) => s.previewScale);
 
   useEffect(() => {
     try {
-      player.attach(canvasRef.current!);
+      player.attach(hostRef.current!);
     } catch (e) {
       editor().set({ notice: `The preview cannot start: ${(e as Error).message}.` });
     }
@@ -93,25 +99,22 @@ export function Preview() {
   useEffect(() => {
     const place = () => {
       const outline = outlineRef.current!;
-      const { selection, project, playing } = editor();
+      const { selection, project, playing, playhead } = editor();
       const found = selection.length === 1 ? findClip(project, selection[0]) : null;
       const size = found && !playing ? player.boundsOf(found.clip.id) : undefined;
       outline.hidden = !size;
       if (!found || !size) return;
-      const { x, y } = found.clip.transform;
+      const { x, y } = clipTransform(found.clip, playhead);
       outline.style.left = `${(0.5 + x - size.width / 2) * 100}%`;
       outline.style.top = `${(0.5 + y - size.height / 2) * 100}%`;
       outline.style.width = `${size.width * 100}%`;
       outline.style.height = `${size.height * 100}%`;
     };
     place();
-    player.onDraw = place;
-    return () => {
-      player.onDraw = null;
-    };
+    return player.onDraw(place);
   }, [selection, playing]);
 
-  const drag = (e: PointerEvent<HTMLCanvasElement>) => {
+  const drag = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     player.pause();
     const canvas = e.currentTarget;
@@ -119,15 +122,16 @@ export function Preview() {
     const px = (e.clientX - rect.left) / rect.width - 0.5;
     const py = (e.clientY - rect.top) / rect.height - 0.5;
     const before = editor().project;
-    const hit = layersAt(before, editor().playhead).findLast(({ clip }) => {
+    const hit = layersAt(before, editor().playhead).findLast(({ clip, transform }) => {
       const b = player.boundsOf(clip.id);
-      const { x, y } = clip.transform;
+      const { x, y } = transform;
       return b && Math.abs(px - x) <= b.width / 2 && Math.abs(py - y) <= b.height / 2;
     });
     editor().select(hit ? [hit.clip.id] : []);
     if (!hit) return;
     const id = hit.clip.id;
-    const { x, y } = hit.clip.transform;
+    const { x, y } = hit.transform;
+    const { playhead } = editor();
     const near0 = (n: number) => (Math.abs(n) < 0.012 ? 0 : n);
     let moved = false;
     canvas.setPointerCapture(e.pointerId);
@@ -137,10 +141,12 @@ export function Preview() {
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
       editor().preview(
-        updateClips(before, [id], (c) => ({
-          ...c,
-          transform: { ...c.transform, x: near0(x + dx / rect.width), y: near0(y + dy / rect.height) },
-        })),
+        updateClips(before, [id], (c) =>
+          setTransform(c, playhead, {
+            x: near0(x + dx / rect.width),
+            y: near0(y + dy / rect.height),
+          }),
+        ),
       );
     };
     canvas.onlostpointercapture = () => {
@@ -161,6 +167,13 @@ export function Preview() {
             on={safeAreas}
             onClick={() => editor().set({ safeAreas: !safeAreas })}
           />
+          <Tool icon="still" label="Grab still to media pool" onClick={() => void grabStill()} />
+          <Tool
+            icon="bypass"
+            label="Bypass color and effects"
+            on={bypass}
+            onClick={() => editor().set({ bypass: !bypass })}
+          />
         </Group>
         <span className="ml-auto flex items-center gap-1.5 pr-3" title="Timeline duration">
           <Icon name="timer" size={18} />
@@ -169,15 +182,29 @@ export function Preview() {
           </span>
         </span>
         <Group end>
+          <select
+            aria-label="Preview quality"
+            title="Preview quality. Exports are always full quality."
+            className="h-7 bg-transparent"
+            value={previewScale}
+            onChange={(e) => editor().set({ previewScale: +e.target.value })}
+          >
+            <option value={1}>Full</option>
+            <option value={0.5}>Half</option>
+            <option value={0.25}>Quarter</option>
+          </select>
+        </Group>
+        <Group end>
           <ShapeSelect className="h-7 bg-transparent" />
         </Group>
       </div>
       <div id="viewer" className="grid min-h-0 flex-1 place-items-center bg-[#19191b] [container-type:size]">
         <div
-          className="relative overflow-hidden bg-black"
+          ref={hostRef}
+          onPointerDown={drag}
+          className="relative touch-none overflow-hidden bg-black"
           style={{ aspectRatio: ratio, width: `min(100cqw, ${100 * ratio}cqh)` }}
         >
-          <canvas ref={canvasRef} onPointerDown={drag} className="block h-full w-full touch-none" />
           {safeAreas && (
             <div className="pointer-events-none absolute inset-[5%] border border-white/60">
               <div className="absolute inset-[5.6%] border border-white/40" />

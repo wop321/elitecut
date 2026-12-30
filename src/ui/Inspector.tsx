@@ -1,7 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { clipDuration, findAsset, findClip, updateClips } from '../model/ops';
-import type { Clip, Project, TextStyle, Transform, TransitionType } from '../model/types';
+import { toggleKeyframe } from '../app/actions';
+import { player } from '../engine/player';
+import { clipDuration, clipTransform, findAsset, findClip, setTransform, updateClips } from '../model/ops';
+import { EFFECTS } from '../model/look';
+import type { Clip, Effect, Project, TextStyle, Transform, TransitionType } from '../model/types';
 import { editor, useEditor } from '../state/store';
+import { Tool } from './controls';
 
 /** Groups a run of changes, such as a slider drag, into one undo step. */
 export function useGesture() {
@@ -21,7 +25,7 @@ export function useGesture() {
   return { begin, end, apply };
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-b border-line px-3 py-3">
       <h3 className="mb-2 font-semibold text-bright">{title}</h3>
@@ -30,7 +34,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="grid grid-cols-[68px_minmax(0,1fr)] items-center gap-2">
       <span className="text-dim">{label}</span>
@@ -51,7 +55,7 @@ interface SliderProps {
   onEdit(value: number): (p: Project) => Project;
 }
 
-function Slider({ label, value, min, max, step = 1, unit = '%', reset, onEdit }: SliderProps) {
+export function Slider({ label, value, min, max, step = 1, unit = '%', reset, onEdit }: SliderProps) {
   const { begin, end, apply } = useGesture();
   const shown = Number(value.toFixed(step < 1 ? 1 : 0));
   return (
@@ -143,14 +147,79 @@ function TextSection({ clip }: { clip: Clip }) {
   );
 }
 
+/** Settings of one effect on a clip. */
+export function EffectControls({ clip, effect }: { clip: Clip; effect: Effect }) {
+  const { begin, end, apply } = useGesture();
+  const edit = (patch: Partial<Effect>) => (p: Project) =>
+    updateClips(p, [clip.id], (c) => ({
+      ...c,
+      effects: c.effects?.map((e) => (e.id === effect.id ? { ...e, ...patch } : e)),
+    }));
+  return (
+    <Section title={EFFECTS[effect.type].name}>
+      {effect.color && (
+        <Row label="Color">
+          <input
+            type="color"
+            className="field w-full px-1"
+            value={effect.color}
+            onFocus={begin}
+            onBlur={end}
+            onChange={(e) => apply(edit({ color: e.target.value }))}
+          />
+        </Row>
+      )}
+      {EFFECTS[effect.type].params.map((q) => (
+        <Slider
+          key={q.key}
+          label={q.name}
+          value={effect.params[q.key] ?? q.value}
+          min={q.min}
+          max={q.max}
+          unit=""
+          reset={q.value}
+          onEdit={(v) => edit({ params: { ...effect.params, [q.key]: v } })}
+        />
+      ))}
+      <div className="flex justify-end gap-1">
+        <Tool
+          icon="bypass"
+          label={effect.enabled ? 'Turn effect off' : 'Turn effect on'}
+          on={effect.enabled}
+          onClick={() => editor().commit(edit({ enabled: !effect.enabled }))}
+        />
+        <Tool
+          icon="trash"
+          label="Remove effect"
+          onClick={() =>
+            editor().commit((p) =>
+              updateClips(p, [clip.id], (c) => ({
+                ...c,
+                effects: c.effects?.filter((e) => e.id !== effect.id),
+              })),
+            )
+          }
+        />
+      </div>
+    </Section>
+  );
+}
+
 function ClipInspector({ clip, visual }: { clip: Clip; visual: boolean }) {
   const project = useEditor((s) => s.project);
   const asset = findAsset(project, clip.assetId);
   const { commit } = editor();
   const edit = (fn: (c: Clip) => Clip) => (p: Project) => updateClips(p, [clip.id], fn);
   const transform = (patch: Partial<Transform>) =>
-    edit((c) => ({ ...c, transform: { ...c.transform, ...patch } }));
-  const { x, y, scale, opacity } = clip.transform;
+    edit((c) => setTransform(c, editor().playhead, patch));
+  // Only follow the playhead when keyframes make values depend on it.
+  const playhead = useEditor((s) => (visual ? s.playhead : 0));
+  const { x, y, scale, opacity } = clipTransform(clip, playhead);
+  const now = clip.inPoint + playhead - clip.start;
+  const inside = now >= clip.inPoint && now < clip.outPoint;
+  const keys = clip.keyframes ?? [];
+  const onKey = keys.some((k) => Math.abs(k.time - now) <= 1000);
+  const jump = (time?: number) => time !== undefined && player.seek(clip.start + time - clip.inPoint);
   const maxTransition = Math.min(3, clipDuration(clip) / 1e6);
 
   return (
@@ -161,12 +230,21 @@ function ClipInspector({ clip, visual }: { clip: Clip; visual: boolean }) {
       {clip.text && <TextSection clip={clip} />}
       {visual && (
         <Section title="Transform">
+          <div className="flex items-center justify-between">
+            <span>Keyframes</span>
+            <span className="flex">
+              <Tool icon="stepBack" label="Previous keyframe" disabled={!keys.length} onClick={() => jump(keys.findLast((k) => k.time < now - 1000)?.time)} />
+              <Tool icon={onKey ? 'keyframeOn' : 'keyframe'} label={onKey ? 'Remove keyframe' : 'Add keyframe'} on={onKey} disabled={!inside} onClick={() => toggleKeyframe(clip)} />
+              <Tool icon="stepForward" label="Next keyframe" disabled={!keys.length} onClick={() => jump(keys.find((k) => k.time > now + 1000)?.time)} />
+            </span>
+          </div>
           <Slider label="Scale" value={scale * 100} min={5} max={400} reset={100} onEdit={(v) => transform({ scale: v / 100 })} />
           <Slider label="Across" value={x * 100} min={-100} max={100} reset={0} onEdit={(v) => transform({ x: v / 100 })} />
           <Slider label="Down" value={y * 100} min={-100} max={100} reset={0} onEdit={(v) => transform({ y: v / 100 })} />
           <Slider label="Opacity" value={opacity * 100} min={0} max={100} reset={100} onEdit={(v) => transform({ opacity: v / 100 })} />
         </Section>
       )}
+      {clip.effects?.map((e) => <EffectControls key={e.id} clip={clip} effect={e} />)}
       {asset?.hasAudio && (
         <Section title="Audio">
           <Slider label="Volume" value={clip.volume * 100} min={0} max={200} reset={100} onEdit={(v) => edit((c) => ({ ...c, volume: v / 100 }))} />

@@ -55,7 +55,7 @@ export async function loadMedia(assetId: string, size: number): Promise<File | n
     const file = await (await (await mediaDir()).getFileHandle(assetId)).getFile();
     return file.size === size ? file : null;
   } catch {
-    return null;
+    return null; // never copied, or removed
   }
 }
 

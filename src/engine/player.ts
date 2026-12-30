@@ -1,7 +1,7 @@
 import { clipEnd, editPoints, frameDuration, projectDuration, quantize } from '../model/ops';
 import type { Project, Us } from '../model/types';
 import { editor, useEditor } from '../state/store';
-import { AudioPlayback } from './audio';
+import { AudioPlayback, MixGraph } from './audio';
 import { Compositor, type DrawItem } from './compositor';
 import { FrameCache, FrameStream, imageFrame, type Frame } from './frames';
 import { MediaPool } from './mediaPool';
@@ -18,6 +18,7 @@ class Player {
   private compositor: Compositor | null = null;
   private audioContext: AudioContext | null = null;
   private monitor: Monitor | null = null;
+  private mix: MixGraph | null = null;
   private audio: AudioPlayback | null = null;
   private streams = new Map<string, FrameStream>();
   private images = new Map<string, Frame>();
@@ -25,23 +26,63 @@ class Player {
   private originTime = 0;
   /** Changes on every play or pause, so stale async work can tell. */
   private session = 0;
-  /** Called after every draw. */
-  onDraw: (() => void) | null = null;
+  /** Called straight after every draw, while the canvas can still be read. */
+  private drawn = new Set<(canvas: HTMLCanvasElement) => void>();
   private dirty = false;
   private rendering = false;
 
   constructor() {
     useEditor.subscribe((s, prev) => {
       if (s.muted !== prev.muted) this.monitor?.mute(s.muted);
+      if (s.previewScale !== prev.previewScale || s.bypass !== prev.bypass) this.invalidate();
       if (s.project === prev.project) return;
+      this.updateMix(0.02);
       if (!s.playing) this.invalidate();
       else if (timingKey(s.project) !== timingKey(prev.project)) void this.play();
     });
   }
 
-  attach(canvas: HTMLCanvasElement) {
-    this.compositor = new Compositor(canvas, () => this.invalidate());
+  /** Puts the preview canvas in a page. One canvas is shared, as each needs a GPU context. */
+  attach(host: HTMLElement) {
+    if (!this.compositor) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'block h-full w-full';
+      this.compositor = new Compositor(canvas, () => this.invalidate());
+    }
+    host.prepend(this.compositor.canvas as HTMLCanvasElement);
     this.invalidate();
+  }
+
+  /** The current frame at full resolution, as a PNG. */
+  async grabStill(): Promise<Blob | null> {
+    this.pause();
+    const { previewScale } = editor();
+    const blob = new Promise<Blob | null>((resolve) => {
+      const off = this.onDraw((canvas) => {
+        if (canvas.width !== editor().project.settings.width) return;
+        off();
+        canvas.toBlob(resolve, 'image/png');
+      });
+    });
+    editor().set({ previewScale: 1 });
+    this.invalidate();
+    const result = await blob;
+    editor().set({ previewScale });
+    return result;
+  }
+
+  onDraw(fn: (canvas: HTMLCanvasElement) => void) {
+    this.drawn.add(fn);
+    return () => void this.drawn.delete(fn);
+  }
+
+  private updateMix(glide: number) {
+    const { project } = editor();
+    if (!this.mix || !this.monitor) return;
+    this.mix.update(project, glide);
+    for (const t of project.tracks) {
+      if (t.kind !== 'text') this.monitor.watch(t.id, this.mix.output(t.id));
+    }
   }
 
   boundsOf = (clipId: string) => this.compositor?.bounds.get(clipId);
@@ -94,9 +135,14 @@ class Player {
   }
 
   private draw(project: Project, items: DrawItem[]) {
-    this.compositor?.resize(project.settings.width, project.settings.height);
-    this.compositor?.draw(items);
-    this.onDraw?.();
+    const { compositor } = this;
+    if (!compositor) return;
+    const { previewScale, bypass } = editor();
+    const { width, height } = project.settings;
+    compositor.bypass = bypass;
+    compositor.resize(Math.round(width * previewScale), Math.round(height * previewScale));
+    compositor.draw(items);
+    for (const fn of this.drawn) fn(compositor.canvas as HTMLCanvasElement);
   }
 
   seek(time: Us) {
@@ -125,7 +171,9 @@ class Player {
     if (target !== undefined) this.seek(target);
   }
 
-  levels = () => (editor().playing ? this.monitor?.levels() : undefined) ?? [-120, -120];
+  /** Peaks of the whole mix, or of one track. */
+  levels = (trackId?: string) =>
+    (editor().playing ? this.monitor?.levels(trackId) : undefined) ?? [-120, -120];
 
   step(frames: number) {
     this.pause();
@@ -152,6 +200,8 @@ class Player {
     const ctx = (this.audioContext ??= new AudioContext({ latencyHint: 'interactive' }));
     this.monitor ??= new Monitor(ctx);
     this.monitor.mute(editor().muted);
+    this.mix ??= new MixGraph(ctx, this.monitor.input);
+    this.updateMix(0);
     if (ctx.state === 'suspended') await ctx.resume();
     // Have the first frames ready before the clock starts.
     await Promise.all(
@@ -163,7 +213,7 @@ class Player {
 
     this.origin = playhead;
     this.originTime = ctx.currentTime + 0.05;
-    this.audio = new AudioPlayback(ctx, this.monitor.input, this.pool, project, playhead, this.originTime);
+    this.audio = new AudioPlayback(ctx, this.mix, this.pool, project, playhead, this.originTime);
     const tick = () => {
       if (session !== this.session) return;
       this.tick();
@@ -203,10 +253,12 @@ class Player {
     const { project } = editor();
     const elapsed = ctx.currentTime - (ctx.outputLatency || 0) - this.originTime;
     const t = this.origin + Math.max(0, Math.round(elapsed * 1e6));
-    const duration = projectDuration(project);
+    const { loop } = editor();
+    const from = (loop && project.markIn) || 0;
+    const duration = Math.min(projectDuration(project), (loop && project.markOut) || Infinity);
     if (t >= duration) {
-      if (editor().loop) {
-        editor().set({ playhead: 0 });
+      if (loop) {
+        editor().set({ playhead: from });
         void this.play();
         return;
       }
@@ -258,7 +310,7 @@ const timingKey = (p: Project) =>
   JSON.stringify(
     p.tracks.map((t) => [
       t.muted,
-      t.volume,
+      t.solo,
       t.clips.map((c) => [c.id, c.start, c.inPoint, c.outPoint, c.volume, c.transitionIn]),
     ]),
   );

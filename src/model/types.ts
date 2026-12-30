@@ -17,6 +17,8 @@ export interface Asset {
   width: number;
   height: number;
   hasAudio: boolean;
+  /** Look applied to a still on the Photo page. */
+  grade?: Grade;
 }
 
 export interface Transform {
@@ -44,6 +46,64 @@ export interface Transition {
   duration: Us;
 }
 
+/** Red, green, blue and master amounts. 0 is neutral. */
+export type Wheel = [r: number, g: number, b: number, master: number];
+export type CurvePoint = [x: number, y: number];
+
+export interface Grade {
+  lift: Wheel;
+  gamma: Wheel;
+  gain: Wheel;
+  offset: Wheel;
+  /** Neutral at 1. */
+  contrast: number;
+  pivot: number;
+  saturation: number;
+  /** Degrees. */
+  hue: number;
+  temperature: number;
+  tint: number;
+  curves: Record<'y' | 'r' | 'g' | 'b', CurvePoint[]>;
+}
+
+export type EffectType =
+  | 'crop'
+  | 'blur'
+  | 'glow'
+  | 'sharpen'
+  | 'pixelate'
+  | 'split'
+  | 'grain'
+  | 'vignette'
+  | 'mirror'
+  | 'key';
+
+export interface Effect {
+  id: string;
+  type: EffectType;
+  enabled: boolean;
+  params: Record<string, number>;
+  color?: string;
+}
+
+export interface Keyframe {
+  /** On the clip's source clock, so trimming does not shift it. */
+  time: Us;
+  transform: Transform;
+}
+
+export interface Equalizer {
+  /** Decibels. */
+  low: number;
+  mid: number;
+  high: number;
+}
+
+export interface Marker {
+  id: string;
+  time: Us;
+}
+
 export interface Clip {
   id: string;
   assetId?: string;
@@ -56,6 +116,11 @@ export interface Clip {
   transform: Transform;
   text?: TextStyle;
   transitionIn?: Transition;
+  grade?: Grade;
+  /** Applied in order, before the grade. */
+  effects?: Effect[];
+  /** Sorted by time. When present, these override `transform`. */
+  keyframes?: Keyframe[];
 }
 
 export interface Track {
@@ -66,6 +131,10 @@ export interface Track {
   hidden: boolean;
   /** Mixer level; 1 when absent. */
   volume?: number;
+  /** -1 (left) to 1 (right). */
+  pan?: number;
+  solo?: boolean;
+  eq?: Equalizer;
   clips: Clip[];
 }
 
@@ -82,4 +151,10 @@ export interface Project {
   assets: Asset[];
   /** Top-most track first, as shown in the timeline. */
   tracks: Track[];
+  markers?: Marker[];
+  /** Range to play in a loop or export. */
+  markIn?: Us;
+  markOut?: Us;
+  /** Mixer level of the whole mix; 1 when absent. */
+  masterVolume?: number;
 }

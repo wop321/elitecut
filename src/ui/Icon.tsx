@@ -42,6 +42,21 @@ const icons = {
   settings: { s: 'M12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7zM12 2.500V6M12 18v3.500M2.500 12H6M18 12h3.500M5.300 5.300l2.400 2.400M16.300 16.300l2.400 2.400M5.300 18.700l2.400-2.400M16.300 7.700l2.400-2.400' },
   deliver: { s: 'M4 5h16v11H4zM12 9v11M8.500 16.500 12 20l3.500-3.500' },
   editPage: { s: 'M3 7h8v10H3zM13 7h8v10h-8zM12 3v18' },
+  media: { s: 'M3 6h7l2 2h9v11H3zM3 11h18' },
+  photo: { s: 'M3 7h4l2-3h6l2 3h4v12H3zM12 9.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z' },
+  timeline: { s: 'M3 6h10v4H3zM8 14h13v4H8zM16 6h5v4h-5z' },
+  effects: { s: 'M4 20 14 10M12 8l4 4M17 3v4M15 5h4M20 11v3M18.500 12.500h3M8 4v3M6.500 5.500h3' },
+  color: { s: 'M12 3a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM8 10a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM16 10a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11z' },
+  audio: { s: 'M3 10v4M7 6v12M11 9v6M15 4v16M19 8v8' },
+  marker: { f: 'M7 4h10v10l-5 5-5-5z' },
+  blade: { s: 'M5 5h14v7l-4 3H9l-4-3zM12 15v6M9 9h6' },
+  pointer: { f: 'M6 3v16l4.500-4 2.500 6 2.500-1-2.500-6H19z' },
+  still: { s: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5', f: 'M15 8h3v3h-3z' },
+  bypass: { s: 'M12 3v9M7 6a8 8 0 1 0 10 0' },
+  keyframe: { s: 'M12 5l7 7-7 7-7-7z' },
+  keyframeOn: { f: 'M12 5l7 7-7 7-7-7z' },
+  markIn: { s: 'M10 4H6v16h4M12 12h8' },
+  markOut: { s: 'M14 4h4v16h-4M12 12H4' },
   close: { s: 'm6 6 12 12M18 6 6 18' },
 } satisfies Record<string, { s?: string; f?: string }>;
 
@@ -59,12 +74,9 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   );
 }
 
-/** Two clips meeting at a cut. */
+/** The clapperboard mark in public/logo.svg. Decorative: the name always sits beside it. */
 export function Logo({ size = 20 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true" className="shrink-0">
-      <path d="M4 8h11l-3 16H4z" fill="#f2c14e" />
-      <path d="M18 8h10v16H15z" fill="#e8eaec" />
-    </svg>
+    <img src={`${import.meta.env.BASE_URL}logo.svg`} width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />
   );
 }
