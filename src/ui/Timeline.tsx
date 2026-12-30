@@ -1,5 +1,5 @@
 import { useEffect, useRef, type DragEvent, type PointerEvent } from 'react';
-import { addAsset, addText, removeSelection, split, zoomBy } from '../app/actions';
+import { ASSET_MIME, addAsset, removeSelection, split, zoomBy } from '../app/actions';
 import { onVisuals } from '../engine/assetVisuals';
 import { player } from '../engine/player';
 import {
@@ -22,6 +22,7 @@ import { editor, useEditor } from '../state/store';
 import {
   ROW_HEIGHT,
   RULER_HEIGHT,
+  drawOverview,
   drawRuler,
   drawTracks,
   prepare,
@@ -32,51 +33,57 @@ import {
   type TracksScene,
   type View,
 } from './drawTimeline';
+import { Tool } from './controls';
 import { Icon } from './Icon';
-import { ASSET_MIME } from './MediaBin';
 
+const SIDE = 200;
+const OVERVIEW_HEIGHT = 92;
 const EDGE = 7;
 const SNAP_PIXELS = 8;
 
 function Toolbar() {
-  const zoom = useEditor((s) => s.zoom);
   const snapping = useEditor((s) => s.snapping);
   const selected = useEditor((s) => s.selection.length > 0);
-  const { commit, set } = editor();
   return (
-    <div className="flex h-9 items-center gap-0.5 overflow-x-auto border-b border-line px-2">
-      <button className="btn" onClick={split} title="Split at playhead (S)">Split</button>
-      <button className="btn" onClick={() => removeSelection()} disabled={!selected} title="Delete (Del)">Delete</button>
-      <button className="btn" onClick={() => removeSelection(true)} disabled={!selected} title="Delete and close the gap (Shift+Del)">
-        Ripple delete
-      </button>
-      <span className="mx-1.5 h-4 w-px shrink-0 bg-line" />
-      <button className="btn" onClick={addText}>Add text</button>
-      <select
-        className="field border-transparent bg-transparent"
-        aria-label="Add track"
-        value=""
-        onChange={(e) => commit((p) => addTrack(p, e.target.value as TrackKind))}
-      >
-        <option value="" disabled hidden>Add track</option>
-        <option value="video">Video track</option>
-        <option value="audio">Audio track</option>
-        <option value="text">Text track</option>
-      </select>
-      <label className="ml-auto flex shrink-0 items-center gap-1.5 px-2">
-        <input type="checkbox" checked={snapping} onChange={(e) => set({ snapping: e.target.checked })} />
-        Snap
+    <div className="flex shrink-0 items-center justify-between border-r border-b border-line px-2" style={{ width: SIDE, height: RULER_HEIGHT }}>
+      <Tool size={18} icon="snap" label="Snapping" shortcut="N" on={snapping} onClick={() => editor().set({ snapping: !snapping })} />
+      <Tool size={18} icon="scissors" label="Split at playhead" shortcut="S" onClick={split} />
+      <Tool size={18} icon="trash" label="Delete" shortcut="Del" disabled={!selected} onClick={() => removeSelection()} />
+      <Tool size={18} icon="ripple" label="Delete and close the gap" shortcut="Shift+Del" disabled={!selected} onClick={() => removeSelection(true)} />
+    </div>
+  );
+}
+
+function TimelineOptions() {
+  const zoom = useEditor((s) => s.zoom);
+  return (
+    <div className="flex shrink-0 flex-col justify-center gap-2 border-r border-line px-3" style={{ width: SIDE }}>
+      <label className="relative flex items-center gap-2 hover:text-bright">
+        <Icon name="addTrack" />
+        Add track
+        <select
+          className="absolute inset-0 opacity-0"
+          aria-label="Add track"
+          value=""
+          onChange={(e) => editor().commit((p) => addTrack(p, e.target.value as TrackKind))}
+        >
+          <option value="" disabled hidden />
+          <option value="video">Video track</option>
+          <option value="audio">Audio track</option>
+          <option value="text">Text track</option>
+        </select>
       </label>
-      <label className="flex shrink-0 items-center gap-2 text-dim">
-        Zoom
+      <label className="flex items-center gap-2">
+        <Icon name="search" />
         <input
           type="range"
-          className="w-28"
+          aria-label="Timeline zoom"
+          className="min-w-0 flex-1"
           min={Math.log(2)}
           max={Math.log(600)}
           step={0.01}
           value={Math.log(zoom)}
-          onChange={(e) => set({ zoom: Math.exp(e.target.valueAsNumber) })}
+          onChange={(e) => editor().set({ zoom: Math.exp(e.target.valueAsNumber) })}
         />
       </label>
     </div>
@@ -88,7 +95,7 @@ function TrackHeader({ track }: { track: Track }) {
   const toggle = (key: 'muted' | 'hidden') => commit((p) => updateTrack(p, track.id, { [key]: !track[key] }));
   return (
     <div
-      className="group flex items-center gap-0.5 border-b border-base bg-panel pr-1 pl-2.5"
+      className="group flex items-center gap-0.5 border-r border-b border-line bg-base pr-1 pl-3"
       style={{ height: ROW_HEIGHT[track.kind] }}
     >
       <span className="min-w-0 flex-1 truncate">{track.name}</span>
@@ -110,7 +117,7 @@ function TrackHeader({ track }: { track: Track }) {
           title={track.muted ? 'Unmute' : 'Mute'}
           aria-label={`Mute ${track.name}`}
         >
-          <Icon name="sound" />
+          <Icon name={track.muted ? 'speakerOff' : 'speaker'} size={18} />
         </button>
       )}
       {track.kind !== 'audio' && (
@@ -121,7 +128,7 @@ function TrackHeader({ track }: { track: Track }) {
           title={track.hidden ? 'Show' : 'Hide'}
           aria-label={`Hide ${track.name}`}
         >
-          <Icon name="eye" />
+          <Icon name="eye" size={18} />
         </button>
       )}
     </div>
@@ -135,21 +142,21 @@ export function Timeline() {
   const area = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
   const body = useRef<HTMLCanvasElement>(null);
-  const bar = useRef<HTMLDivElement>(null);
-  const spacer = useRef<HTMLDivElement>(null);
+  const overview = useRef<HTMLCanvasElement>(null);
+  const overviewView = useRef<View>({ width: 0, scroll: 0, zoom: 1 });
   const view = useRef<View>({ width: 0, scroll: 0, zoom: editor().zoom });
   const overlay = useRef<Pick<TracksScene, 'guide' | 'drop'>>({ guide: null, drop: null });
   const redraw = useRef(() => {});
 
+  // The playhead stays in the middle and the timeline moves beneath it.
   useEffect(() => {
     const v = view.current;
     let frame = 0;
     const draw = () => {
       frame = 0;
       const { project, playhead, selection, missing } = editor();
-      const content = (projectDuration(project) / 1e6) * v.zoom + v.width * 0.5;
-      spacer.current!.style.width = `${Math.max(v.width, content, v.scroll + v.width)}px`;
-      if (Math.abs(bar.current!.scrollLeft - v.scroll) >= 1) bar.current!.scrollLeft = v.scroll;
+      v.zoom = editor().zoom;
+      v.scroll = (playhead / 1e6) * v.zoom - v.width / 2;
       // The tracks have a scrollbar beside them and the ruler does not.
       ruler.current!.style.width = `${v.width}px`;
       drawRuler(prepare(ruler.current!, v.width, RULER_HEIGHT), v, playhead, project.settings.fps);
@@ -160,6 +167,19 @@ export function Timeline() {
         missing,
         ...overlay.current,
       });
+
+      const o = overviewView.current;
+      const seconds = Math.max(10, (projectDuration(project) / 1e6) * 1.05);
+      o.width = overview.current!.parentElement!.clientWidth;
+      o.zoom = (o.width - 18) / seconds;
+      o.scroll = -14;
+      drawOverview(
+        prepare(overview.current!, o.width, OVERVIEW_HEIGHT),
+        o,
+        OVERVIEW_HEIGHT,
+        { project, playhead, selection },
+        { from: xToTime(0, v), to: xToTime(v.width, v) },
+      );
     };
     redraw.current = () => {
       frame ||= requestAnimationFrame(draw);
@@ -171,21 +191,7 @@ export function Timeline() {
     });
     resize.observe(area.current!);
 
-    const unsubscribe = useEditor.subscribe((s, prev) => {
-      if (s.zoom !== prev.zoom) {
-        // Zoom around the playhead when it is visible, else around the middle.
-        const px = timeToX(s.playhead, v);
-        const anchor = px >= 0 && px <= v.width ? px : v.width / 2;
-        const time = xToTime(anchor, v);
-        v.zoom = s.zoom;
-        v.scroll = Math.max(0, (time / 1e6) * v.zoom - anchor);
-      }
-      if (s.playhead !== prev.playhead && s.playing) {
-        const x = timeToX(s.playhead, v);
-        if (x > v.width || x < 0) v.scroll = Math.max(0, x + v.scroll - v.width * 0.1);
-      }
-      redraw.current();
-    });
+    const unsubscribe = useEditor.subscribe(redraw.current);
     const offVisuals = onVisuals(redraw.current);
 
     // Registered by hand because React's wheel listeners cannot prevent scrolling.
@@ -195,8 +201,7 @@ export function Timeline() {
         zoomBy(Math.exp(-e.deltaY * 0.002));
       } else if (e.shiftKey || e.deltaX) {
         e.preventDefault();
-        v.scroll = Math.max(0, v.scroll + (e.deltaX || e.deltaY));
-        redraw.current();
+        player.seek(editor().playhead + ((e.deltaX || e.deltaY) / v.zoom) * 1e6);
       }
     };
     const canvases = [ruler.current!, body.current!];
@@ -229,20 +234,35 @@ export function Timeline() {
   const snapTo = (t: Us, points: Us[]) =>
     editor().snapping ? snap(t, points, (SNAP_PIXELS / view.current.zoom) * 1e6) : null;
 
-  const scrub = (e: PointerEvent<HTMLCanvasElement>) => {
-    const seek = (clientX: number) => {
-      const { project } = editor();
-      const t = xToTime(local({ clientX, clientY: 0 }).x, view.current);
-      player.seek(snapTo(t, snapPoints(project, [], 0)) ?? t);
-    };
+  /** Follows the pointer until it is released. */
+  const track = (e: PointerEvent<HTMLCanvasElement>, onMove: (m: { clientX: number }) => void) => {
     const canvas = e.currentTarget;
     canvas.setPointerCapture(e.pointerId);
-    seek(e.clientX);
-    canvas.onpointermove = (m) => seek(m.clientX);
+    canvas.onpointermove = onMove;
     canvas.onlostpointercapture = () => {
       canvas.onpointermove = null;
       canvas.onlostpointercapture = null;
     };
+  };
+
+  /** Drags the timeline beneath the fixed playhead. */
+  const pan = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    const from = editor().playhead;
+    track(e, (m) => {
+      const t = from - ((m.clientX - e.clientX) / view.current.zoom) * 1e6;
+      const { project } = editor();
+      player.seek(snapTo(t, snapPoints(project, [], 0)) ?? t);
+    });
+  };
+
+  const seekOverview = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    const { left } = e.currentTarget.getBoundingClientRect();
+    const seek = ({ clientX }: { clientX: number }) =>
+      player.seek(xToTime(clientX - left, overviewView.current));
+    seek(e);
+    track(e, seek);
   };
 
   const press = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -253,7 +273,7 @@ export function Timeline() {
     const { selection, select, playhead } = editor();
     if (!found) {
       select([]);
-      scrub(e);
+      pan(e);
       return;
     }
 
@@ -325,7 +345,7 @@ export function Timeline() {
     if (e.buttons) return;
     const { x, y } = local(e);
     const found = hit(x, y);
-    e.currentTarget.style.cursor = found ? (found.edge ? 'ew-resize' : 'grab') : 'default';
+    e.currentTarget.style.cursor = found ? (found.edge ? 'ew-resize' : 'default') : 'grab';
   };
 
   const dropPoint = (e: DragEvent) => {
@@ -361,19 +381,30 @@ export function Timeline() {
   };
 
   return (
-    <section aria-label="Timeline" className="flex min-h-0 flex-col border-t border-line bg-panel">
-      <Toolbar />
-      <div className="flex overflow-hidden border-b border-line">
-        <div className="w-32 shrink-0" />
+    <section aria-label="Timeline" className="flex min-h-0 flex-col border-t border-line bg-base">
+      <div className="flex shrink-0 border-b border-line" style={{ height: OVERVIEW_HEIGHT }}>
+        <TimelineOptions />
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <canvas
+            ref={overview}
+            aria-label="Timeline overview"
+            className="block w-full touch-none"
+            style={{ height: OVERVIEW_HEIGHT }}
+            onPointerDown={seekOverview}
+          />
+        </div>
+      </div>
+      <div className="flex shrink-0 overflow-hidden">
+        <Toolbar />
         <canvas
           ref={ruler}
-          className="block touch-none"
+          className="block cursor-ew-resize touch-none"
           style={{ height: RULER_HEIGHT }}
-          onPointerDown={(e) => e.button === 0 && scrub(e)}
+          onPointerDown={pan}
         />
       </div>
       <div className="flex min-h-0 flex-1 items-start overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
-        <div className="w-32 shrink-0">
+        <div className="shrink-0" style={{ width: SIDE }}>
           {tracks.map((t) => (
             <TrackHeader key={t.id} track={t} />
           ))}
@@ -386,6 +417,7 @@ export function Timeline() {
             style={{ height: tracksHeight(tracks) }}
             onPointerDown={press}
             onPointerMove={hover}
+            onDoubleClick={() => editor().selection.length && editor().set({ side: 'inspector' })}
             onDragOver={(e) => {
               const { types } = e.dataTransfer;
               if (!types.includes(ASSET_MIME) && !types.includes('Files')) return;
@@ -397,18 +429,6 @@ export function Timeline() {
             onDrop={drop}
           />
         </div>
-      </div>
-      <div
-        ref={bar}
-        className="ml-32 h-3 shrink-0 overflow-x-auto overflow-y-hidden"
-        onScroll={(e) => {
-          const { scrollLeft } = e.currentTarget;
-          if (Math.abs(scrollLeft - view.current.scroll) < 1) return;
-          view.current.scroll = scrollLeft;
-          redraw.current();
-        }}
-      >
-        <div ref={spacer} className="h-px" />
       </div>
     </section>
   );

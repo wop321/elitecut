@@ -17,7 +17,18 @@ export interface EditorState {
   /** Assets whose files could not be found. */
   missing: string[];
   notice: string | null;
-  exportOpen: boolean;
+  dialog: 'export' | 'settings' | 'shortcuts' | null;
+  /** Panel in the top left. */
+  browser: 'media' | 'transitions' | 'titles' | null;
+  /** Panel in the top right. */
+  side: 'inspector' | 'mixer' | null;
+  /** Media selected in the pool. */
+  activeAsset: string | null;
+  loop: boolean;
+  /** Mutes the preview only, never the export. */
+  muted: boolean;
+  safeAreas: boolean;
+  saved: boolean;
 
   /** Applies an edit as one undo step. */
   commit(edit: (p: Project) => Project): void;
@@ -51,7 +62,14 @@ export const useEditor = create<EditorState>()((set) => ({
   snapping: true,
   missing: [],
   notice: null,
-  exportOpen: false,
+  dialog: null,
+  browser: 'media',
+  side: null,
+  activeAsset: null,
+  loop: false,
+  muted: false,
+  safeAreas: false,
+  saved: true,
 
   commit: (edit) =>
     set((s) => {

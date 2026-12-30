@@ -24,6 +24,7 @@ export function ExportDialog() {
   const project = useEditor((s) => s.project);
   const missing = useEditor((s) => s.missing);
   const { fps } = project.settings;
+  const filename = `${(project.name ?? 'New Project').replace(/[\\/:*?"<>|]/g, '-')}.mp4`;
   const blocked = project.tracks.some((t) => t.clips.some((c) => c.assetId && missing.includes(c.assetId)));
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export function ExportDialog() {
       const took = elapsed();
       const href = URL.createObjectURL(blob);
       setStatus({ step: 'done', url: href, size: blob.size, frames, elapsed: took });
-      Object.assign(document.createElement('a'), { href, download: 'elitecut.mp4' }).click();
+      Object.assign(document.createElement('a'), { href, download: filename }).click();
     } catch (e) {
       if (controller.signal.aborted) setStatus({ step: 'ready' });
       else {
@@ -63,7 +64,7 @@ export function ExportDialog() {
     }
   };
 
-  const close = () => editor().set({ exportOpen: false });
+  const close = () => editor().set({ dialog: null });
   const running = status.step === 'running';
   const size = exportSize(project, resolution);
 
@@ -73,9 +74,9 @@ export function ExportDialog() {
       aria-labelledby="export-title"
       onCancel={(e) => running && e.preventDefault()}
       onClose={close}
-      className="m-auto w-[min(400px,92vw)] rounded-lg border border-line bg-panel p-5 text-ink backdrop:bg-black/60"
+      className="m-auto w-[min(400px,92vw)] rounded-md border border-black bg-panel p-5 text-ink select-text backdrop:bg-black/60"
     >
-      <h2 id="export-title" className="mb-4 text-[15px] font-semibold">Export MP4</h2>
+      <h2 id="export-title" className="mb-4 text-[15px] font-semibold text-bright">Export MP4</h2>
 
       {(status.step === 'ready' || status.step === 'failed') && (
         <>
@@ -119,12 +120,12 @@ export function ExportDialog() {
 
       <div className="mt-5 flex justify-end gap-2">
         {running ? (
-          <button className="btn bg-raised" onClick={() => abort.current!.abort()}>Cancel export</button>
+          <button className="btn" onClick={() => abort.current!.abort()}>Cancel export</button>
         ) : (
           <button className="btn" onClick={() => dialog.current!.close()}>Close</button>
         )}
         {status.step === 'done' && (
-          <a className="btn bg-raised" href={status.url} download="elitecut.mp4">Download again</a>
+          <a className="btn" href={status.url} download={filename}>Download again</a>
         )}
         {(status.step === 'ready' || status.step === 'failed') && (
           <button className="btn btn-primary" disabled={blocked} onClick={start}>Export</button>

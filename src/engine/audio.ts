@@ -21,7 +21,8 @@ export function audioSegments(p: Project): AudioSegment[] {
     if (track.muted) continue;
     track.clips.forEach((clip, i) => {
       const asset = findAsset(p, clip.assetId);
-      if (!asset?.hasAudio || clip.volume <= 0) return;
+      const volume = clip.volume * (track.volume ?? 1);
+      if (!asset?.hasAudio || volume <= 0) return;
       const next = track.clips[i + 1];
       const end = clipEnd(clip);
       const spare = asset.duration - clip.outPoint;
@@ -31,7 +32,7 @@ export function audioSegments(p: Project): AudioSegment[] {
         start: clip.start,
         end: end + tail,
         sourceStart: clip.inPoint,
-        volume: clip.volume,
+        volume,
         fadeIn: transitionDuration(clip),
         fadeOut: tail,
       });
@@ -48,7 +49,13 @@ function gainAt(s: AudioSegment, t: Us): number {
 }
 
 /** Creates the segment's fader. Timeline time `origin` plays at context time `at`. */
-function createFader(ctx: BaseAudioContext, s: AudioSegment, origin: Us, at: number): GainNode {
+function createFader(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  s: AudioSegment,
+  origin: Us,
+  at: number,
+): GainNode {
   const node = ctx.createGain();
   const from = Math.max(origin, s.start);
   const when = (t: Us) => Math.max(0, at + (t - origin) / 1e6);
@@ -56,7 +63,7 @@ function createFader(ctx: BaseAudioContext, s: AudioSegment, origin: Us, at: num
   for (const t of [s.start + s.fadeIn, s.end - s.fadeOut, s.end].sort((a, b) => a - b)) {
     if (t > from) node.gain.linearRampToValueAtTime(gainAt(s, t), when(t));
   }
-  node.connect(ctx.destination);
+  node.connect(dest);
   return node;
 }
 
@@ -92,6 +99,7 @@ export class AudioPlayback {
 
   constructor(
     private ctx: AudioContext,
+    private dest: AudioNode,
     private pool: MediaPool,
     project: Project,
     private origin: Us,
@@ -109,10 +117,10 @@ export class AudioPlayback {
   }
 
   private async run(s: AudioSegment) {
-    const { ctx, origin, at } = this;
+    const { ctx, dest, origin, at } = this;
     await this.waitUntil(at + (s.start - origin) / 1e6);
     if (this.stopped) return;
-    const fader = createFader(ctx, s, origin, at);
+    const fader = createFader(ctx, dest, s, origin, at);
     this.nodes.add(fader);
     const skip = Math.max(0, origin - s.start);
     const sink = await this.pool.audioSink(s.assetId);
@@ -152,7 +160,7 @@ export async function mixAudio(
     audioSegments(project)
       .filter((s) => s.start < end && s.end > origin)
       .map(async (s) => {
-        const fader = createFader(ctx, s, origin, 0);
+        const fader = createFader(ctx, ctx.destination, s, origin, 0);
         const sink = await pool.audioSink(s.assetId);
         const from = (s.sourceStart + Math.max(0, origin - s.start)) / 1e6;
         const to = (s.sourceStart + Math.min(end, s.end) - s.start) / 1e6;

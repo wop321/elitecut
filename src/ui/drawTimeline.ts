@@ -4,19 +4,22 @@ import { clipDuration, clipEnd, findAsset } from '../model/ops';
 import type { Clip, Project, Track, TrackKind, Us } from '../model/types';
 import { timecode } from './format';
 
-export const RULER_HEIGHT = 26;
+export const RULER_HEIGHT = 30;
 export const ROW_HEIGHT: Record<TrackKind, number> = { video: 58, audio: 46, text: 34 };
 
-const COLORS: Record<TrackKind, { fill: string; wave: string }> = {
-  video: { fill: '#36506e', wave: '#a9c6e6' },
-  audio: { fill: '#2f5f4b', wave: '#8fd3b2' },
-  text: { fill: '#6b4a72', wave: '' },
+const COLORS: Record<TrackKind, { fill: string; wave: string; overview: string }> = {
+  video: { fill: '#36506e', wave: '#a9c6e6', overview: '#5b84b1' },
+  audio: { fill: '#2f5f4b', wave: '#8fd3b2', overview: '#4f9c7c' },
+  text: { fill: '#6b4a72', wave: '', overview: '#a274ac' },
 };
-const FONT = '12px "Segoe UI", system-ui, sans-serif';
+const FAMILY = '"Open Sans Variable", "Segoe UI", sans-serif';
+const FONT = `12px ${FAMILY}`;
+const PLAYHEAD = '#c9c9cf';
+const SELECTED = '#e5533d';
 
 export interface View {
   width: number;
-  /** Scroll offset in pixels. */
+  /** Scroll offset in pixels. Negative when the start is right of the left edge. */
   scroll: number;
   /** Pixels per second. */
   zoom: number;
@@ -51,34 +54,71 @@ export function prepare(canvas: HTMLCanvasElement, width: number, height: number
 }
 
 function drawPlayhead(ctx: CanvasRenderingContext2D, x: number, height: number) {
-  ctx.fillStyle = '#f2c14e';
+  ctx.fillStyle = PLAYHEAD;
   ctx.fillRect(Math.round(x) - 0.5, 0, 1.5, height);
 }
 
 const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
 
-export function drawRuler(ctx: CanvasRenderingContext2D, v: View, playhead: Us, fps: number) {
-  const step = STEPS.find((s) => s * v.zoom >= 84) ?? 3600;
-  ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+function drawTicks(ctx: CanvasRenderingContext2D, v: View, fps: number, labelY: number) {
+  const step = STEPS.find((s) => s * v.zoom >= 150) ?? 3600;
+  ctx.font = `11px ${FAMILY}`;
   ctx.textBaseline = 'middle';
-  for (let i = Math.floor(v.scroll / v.zoom / step); ; i++) {
+  for (let i = Math.max(0, Math.floor(v.scroll / v.zoom / step)); ; i++) {
     const x = i * step * v.zoom - v.scroll;
     if (x > v.width) break;
-    ctx.fillStyle = '#4b525a';
-    ctx.fillRect(Math.round(x), 14, 1, 12);
-    for (let k = 1; k < 5; k++) ctx.fillRect(Math.round(x + (k * step * v.zoom) / 5), 21, 1, 5);
-    ctx.fillStyle = '#9aa1a9';
-    ctx.fillText(timecode(i * step * 1e6, fps), x + 5, 12);
+    ctx.fillStyle = '#4c4c55';
+    ctx.fillRect(Math.round(x), 0, 1, labelY + 8);
+    for (let k = 1; k < 20; k++) {
+      const height = k === 10 ? 13 : k % 5 === 0 ? 9 : 6;
+      ctx.fillRect(Math.round(x + (k * step * v.zoom) / 20), 0, 1, height);
+    }
+    ctx.fillStyle = '#8d8d95';
+    ctx.fillText(timecode(i * step * 1e6, fps), x + 6, labelY);
   }
-  const x = timeToX(playhead, v);
-  ctx.fillStyle = '#f2c14e';
+}
+
+function drawHandle(ctx: CanvasRenderingContext2D, x: number, height: number) {
+  ctx.fillStyle = PLAYHEAD;
   ctx.beginPath();
-  ctx.moveTo(x - 6, 12);
-  ctx.lineTo(x + 6, 12);
-  ctx.lineTo(x + 6, 18);
-  ctx.lineTo(x, 25);
-  ctx.lineTo(x - 6, 18);
+  ctx.roundRect(x - 8, 0, 16, 9, [2, 2, 0, 0]);
+  ctx.moveTo(x - 8, 8);
+  ctx.lineTo(x + 8, 8);
+  ctx.lineTo(x, 16);
   ctx.fill();
+  ctx.fillRect(Math.round(x) - 0.5, 8, 1.5, height);
+}
+
+export function drawRuler(ctx: CanvasRenderingContext2D, v: View, playhead: Us, fps: number) {
+  drawTicks(ctx, v, fps, 21);
+  drawHandle(ctx, timeToX(playhead, v), RULER_HEIGHT);
+}
+
+/** The whole project in one strip, marking the part the main timeline shows. */
+export function drawOverview(
+  ctx: CanvasRenderingContext2D,
+  v: View,
+  height: number,
+  { project, playhead, selection }: Pick<TracksScene, 'project' | 'playhead' | 'selection'>,
+  window: { from: Us; to: Us },
+) {
+  const from = Math.max(0, timeToX(window.from, v));
+  ctx.fillStyle = 'rgba(255,255,255,.05)';
+  ctx.fillRect(from, 0, timeToX(window.to, v) - from, height);
+  drawTicks(ctx, v, project.settings.fps, 14);
+  const top = 28;
+  const row = Math.min(14, (height - top - 4) / project.tracks.length);
+  project.tracks.forEach((track, i) => {
+    for (const clip of track.clips) {
+      const x = timeToX(clip.start, v);
+      const w = Math.max(1, (clipDuration(clip) / 1e6) * v.zoom - 1);
+      ctx.fillStyle = selection.includes(clip.id) ? SELECTED : COLORS[track.kind].overview;
+      ctx.globalAlpha = track.hidden ? 0.4 : 1;
+      ctx.fillRect(x, top + i * row, w, row - 2);
+    }
+  });
+  ctx.globalAlpha = 1;
+  drawHandle(ctx, timeToX(playhead, v), height);
 }
 
 function drawWave(
@@ -153,7 +193,7 @@ function drawClip(
 
   const fade = (transitionDuration(clip) / 1e6) * v.zoom;
   if (fade) {
-    ctx.fillStyle = 'rgba(242,193,78,.45)';
+    ctx.fillStyle = 'rgba(255,255,255,.4)';
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + fade, y);
@@ -169,7 +209,7 @@ function drawClip(
     ctx.fillText(name, Math.max(x, 0) + 7, y + labelHeight / 2 + 0.5);
   }
   if (selected) {
-    ctx.strokeStyle = '#f2c14e';
+    ctx.strokeStyle = SELECTED;
     ctx.lineWidth = 4; // half is clipped away
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, 4);
@@ -194,7 +234,7 @@ export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: Tracks
   let y = 0;
   for (const track of project.tracks) {
     const h = ROW_HEIGHT[track.kind];
-    ctx.fillStyle = drop?.trackId === track.id ? '#23282d' : '#181b1e';
+    ctx.fillStyle = drop?.trackId === track.id ? '#303038' : '#242429';
     ctx.fillRect(0, y, v.width, h - 1);
     if (track.hidden) ctx.globalAlpha = 0.4;
     for (const clip of track.clips) {

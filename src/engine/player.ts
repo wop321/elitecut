@@ -1,10 +1,11 @@
-import { clipEnd, frameDuration, projectDuration, quantize } from '../model/ops';
+import { clipEnd, editPoints, frameDuration, projectDuration, quantize } from '../model/ops';
 import type { Project, Us } from '../model/types';
 import { editor, useEditor } from '../state/store';
 import { AudioPlayback } from './audio';
 import { Compositor, type DrawItem } from './compositor';
 import { FrameCache, FrameStream, imageFrame, type Frame } from './frames';
 import { MediaPool } from './mediaPool';
+import { Monitor } from './monitor';
 import { layersAt, type Layer } from './renderGraph';
 
 /** How early to start decoding a clip before the playhead reaches it. */
@@ -16,6 +17,7 @@ class Player {
   readonly cache = new FrameCache(this.pool);
   private compositor: Compositor | null = null;
   private audioContext: AudioContext | null = null;
+  private monitor: Monitor | null = null;
   private audio: AudioPlayback | null = null;
   private streams = new Map<string, FrameStream>();
   private images = new Map<string, Frame>();
@@ -30,6 +32,7 @@ class Player {
 
   constructor() {
     useEditor.subscribe((s, prev) => {
+      if (s.muted !== prev.muted) this.monitor?.mute(s.muted);
       if (s.project === prev.project) return;
       if (!s.playing) this.invalidate();
       else if (timingKey(s.project) !== timingKey(prev.project)) void this.play();
@@ -110,6 +113,20 @@ class Player {
     this.seek(projectDuration(project) - frameDuration(project.settings));
   }
 
+  /** Jumps to the next (1) or previous (-1) cut. */
+  toEdit(direction: 1 | -1) {
+    const { project, playhead } = editor();
+    const points = editPoints(project);
+    const half = frameDuration(project.settings) / 2;
+    const target =
+      direction > 0
+        ? points.find((p) => p > playhead + half)
+        : points.findLast((p) => p < playhead - half);
+    if (target !== undefined) this.seek(target);
+  }
+
+  levels = () => (editor().playing ? this.monitor?.levels() : undefined) ?? [-120, -120];
+
   step(frames: number) {
     this.pause();
     this.seek(editor().playhead + frames * frameDuration(editor().project.settings));
@@ -133,6 +150,8 @@ class Player {
     editor().set({ playing: true, playhead });
 
     const ctx = (this.audioContext ??= new AudioContext({ latencyHint: 'interactive' }));
+    this.monitor ??= new Monitor(ctx);
+    this.monitor.mute(editor().muted);
     if (ctx.state === 'suspended') await ctx.resume();
     // Have the first frames ready before the clock starts.
     await Promise.all(
@@ -144,7 +163,7 @@ class Player {
 
     this.origin = playhead;
     this.originTime = ctx.currentTime + 0.05;
-    this.audio = new AudioPlayback(ctx, this.pool, project, playhead, this.originTime);
+    this.audio = new AudioPlayback(ctx, this.monitor.input, this.pool, project, playhead, this.originTime);
     const tick = () => {
       if (session !== this.session) return;
       this.tick();
@@ -186,6 +205,11 @@ class Player {
     const t = this.origin + Math.max(0, Math.round(elapsed * 1e6));
     const duration = projectDuration(project);
     if (t >= duration) {
+      if (editor().loop) {
+        editor().set({ playhead: 0 });
+        void this.play();
+        return;
+      }
       editor().set({ playhead: Math.max(0, duration - frameDuration(project.settings)) });
       this.pause();
       return;
@@ -234,6 +258,7 @@ const timingKey = (p: Project) =>
   JSON.stringify(
     p.tracks.map((t) => [
       t.muted,
+      t.volume,
       t.clips.map((c) => [c.id, c.start, c.inPoint, c.outPoint, c.volume, c.transitionIn]),
     ]),
   );

@@ -64,6 +64,8 @@ export interface Track {
   name: string;
   muted: boolean;
   hidden: boolean;
+  /** Mixer level; 1 when absent. */
+  volume?: number;
   clips: Clip[];
 }
 
@@ -75,6 +77,7 @@ export interface Settings {
 }
 
 export interface Project {
+  name?: string;
   settings: Settings;
   assets: Asset[];
   /** Top-most track first, as shown in the timeline. */

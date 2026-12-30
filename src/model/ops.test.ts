@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { layersAt } from '../engine/renderGraph';
 import {
   clipEnd,
+  editAsset,
+  editPoints,
   createProject,
   frameTime,
   insertAsset,
@@ -56,6 +58,27 @@ describe('insert and move', () => {
     const { project, ids } = setup();
     expect(moveClips(project, [ids[0]], 0, project.tracks[1].id).tracks[1].clips).toHaveLength(1);
     expect(moveClips(project, [ids[0]], 0, project.tracks[3].id).tracks[3].clips).toHaveLength(0);
+  });
+});
+
+describe('edit modes', () => {
+  it('insert splits the clip under the playhead and pushes the rest along', () => {
+    const { project, clips } = setup();
+    const p = editAsset(project, image, 4 * S, 'insert').project;
+    expect(clips(p).map((c) => [c.assetId, c.start])).toEqual([
+      ['v', 0], ['i', 4 * S], ['v', 8 * S], ['v', 14 * S],
+    ]);
+    expect(editPoints(p)).toEqual([0, 4, 8, 14, 24].map((n) => n * S));
+  });
+
+  it('append goes last, top goes above and adds a track when full', () => {
+    const { project, clips } = setup();
+    expect(clips(editAsset(project, image, 0, 'append').project)[2].start).toBe(20 * S);
+    const one = editAsset(project, image, 2 * S, 'top').project;
+    expect(one.tracks[1].clips[0].start).toBe(2 * S);
+    const two = editAsset(one, image, 2 * S, 'top').project;
+    expect(two.tracks).toHaveLength(5);
+    expect(two.tracks[1].clips[0].start).toBe(2 * S);
   });
 });
 

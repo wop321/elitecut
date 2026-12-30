@@ -1,9 +1,9 @@
 import { buildVisuals, dropVisuals } from '../engine/assetVisuals';
 import { MediaPool } from '../engine/mediaPool';
 import { player } from '../engine/player';
-import { newId, projectDuration, removeAsset } from '../model/ops';
+import { createProject, newId, projectDuration, removeAsset } from '../model/ops';
 import type { Asset } from '../model/types';
-import { cleanMedia, loadMedia, loadProject, saveMedia, saveProject } from '../persist/storage';
+import { cleanMedia, deleteMedia, loadMedia, loadProject, saveMedia, saveProject } from '../persist/storage';
 import { editor, useEditor } from './store';
 
 const notify = (notice: string) => editor().set({ notice });
@@ -95,6 +95,25 @@ export function deleteAsset(assetId: string) {
   dropVisuals(assetId);
 }
 
+/** Empties the timeline and the media pool. */
+export function newProject() {
+  player.pause();
+  for (const a of editor().project.assets) {
+    player.forget(a.id);
+    dropVisuals(a.id);
+    void deleteMedia(a.id);
+  }
+  editor().set({
+    project: createProject(),
+    past: [],
+    future: [],
+    selection: [],
+    missing: [],
+    activeAsset: null,
+    playhead: 0,
+  });
+}
+
 /** Loads the saved project, then keeps it saved. */
 export async function startPersistence() {
   try {
@@ -124,15 +143,20 @@ export async function startPersistence() {
   const save = () => {
     clearTimeout(timer);
     timer = undefined;
-    saveProject(editor().project).catch((e) => {
-      console.error('Autosave failed', e);
-      notify('Autosave failed. Your latest changes are not saved.');
-    });
+    const { project } = editor();
+    saveProject(project).then(
+      () => editor().project === project && editor().set({ saved: true }),
+      (e) => {
+        console.error('Autosave failed', e);
+        notify('Autosave failed. Your latest changes are not saved.');
+      },
+    );
   };
   useEditor.subscribe((s, prev) => {
     if (s.project === prev.project) return;
     clearTimeout(timer);
     timer = setTimeout(save, 400);
+    if (s.saved) s.set({ saved: false });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && timer) save();

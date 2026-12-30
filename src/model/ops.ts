@@ -243,6 +243,51 @@ export function snapPoints(p: Project, exclude: readonly string[], playhead: Us)
   return points;
 }
 
+/** Every cut on the timeline, plus its start and end, in order. */
+export function editPoints(p: Project): Us[] {
+  const points = new Set([0]);
+  for (const t of p.tracks) for (const c of t.clips) points.add(c.start).add(clipEnd(c));
+  return [...points].sort((a, b) => a - b);
+}
+
+/** Opens a gap on a track at `t`, splitting a clip that spans it. */
+function openGap(p: Project, trackId: string, t: Us, length: Us): Project {
+  const track = p.tracks.find((x) => x.id === trackId)!;
+  const spanning = track.clips.find((c) => c.start < t && t < clipEnd(c));
+  const split = spanning ? splitClips(p, t, [spanning.id]) : p;
+  return mapTracks(split, (x) =>
+    x.id === trackId
+      ? { ...x, clips: x.clips.map((c) => (c.start >= t ? { ...c, start: c.start + length } : c)) }
+      : x,
+  );
+}
+
+export type InsertMode = 'insert' | 'append' | 'top';
+
+/**
+ * insert: at `at`, pushing later clips along. append: after the last clip on the
+ * main track. top: at `at` on the lowest higher track with room, or a new one.
+ */
+export function editAsset(p: Project, asset: Asset, at: Us, mode: InsertMode) {
+  const kind: TrackKind = asset.kind === 'audio' ? 'audio' : 'video';
+  const tracks = p.tracks.filter((t) => t.kind === kind);
+  const main = tracks.at(-1);
+  if (!main) return insertAsset(p, asset, mode === 'append' ? 0 : at);
+  const length = asset.duration || STILL_DURATION;
+  if (mode === 'append') {
+    const last = main.clips.at(-1);
+    return insertAsset(p, asset, last ? clipEnd(last) : 0, main.id);
+  }
+  if (mode === 'insert') return insertAsset(openGap(p, main.id, at, length), asset, at, main.id);
+  const free = tracks
+    .slice(0, -1)
+    .findLast((t) => t.clips.every((c) => !overlaps(at, at + length, c.start, clipEnd(c))));
+  if (free) return insertAsset(p, asset, at, free.id);
+  const grown = addTrack(p, kind);
+  const added = grown.tracks.find((t) => !p.tracks.includes(t))!;
+  return insertAsset(grown, asset, at, added.id);
+}
+
 const defaultTransform = () => ({ x: 0, y: 0, scale: 1, opacity: 1 });
 
 /** Adds an asset as a clip near `at`, creating a suitable track if there is none. */
@@ -284,6 +329,8 @@ export function insertText(
   p: Project,
   at: Us,
   trackId?: string,
+  style: Partial<TextStyle> = {},
+  position: { x: number; y: number } = { x: 0, y: 0 },
 ): { project: Project; clipId: string } {
   const project = p.tracks.some((t) => t.kind === 'text') ? p : addTrack(p, 'text');
   const track =
@@ -295,8 +342,8 @@ export function insertText(
     inPoint: 0,
     outPoint: STILL_DURATION,
     volume: 1,
-    transform: defaultTransform(),
-    text: defaultText(),
+    transform: { ...defaultTransform(), ...position },
+    text: { ...defaultText(), ...style },
   };
   return { project: place(project, [{ clip, trackId: track.id }], 0), clipId: clip.id };
 }

@@ -4,7 +4,7 @@ import type { Clip, Project, TextStyle, Transform, TransitionType } from '../mod
 import { editor, useEditor } from '../state/store';
 
 /** Groups a run of changes, such as a slider drag, into one undo step. */
-function useGesture() {
+export function useGesture() {
   const before = useRef<Project | null>(null);
   const begin = () => {
     before.current ??= editor().project;
@@ -24,7 +24,7 @@ function useGesture() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-b border-line px-3 py-3">
-      <h3 className="mb-2 font-semibold">{title}</h3>
+      <h3 className="mb-2 font-semibold text-bright">{title}</h3>
       <div className="grid gap-2">{children}</div>
     </section>
   );
@@ -155,7 +155,7 @@ function ClipInspector({ clip, visual }: { clip: Clip; visual: boolean }) {
 
   return (
     <>
-      <h2 className="truncate border-b border-line px-3 py-2.5 font-semibold" title={asset?.name}>
+      <h2 className="truncate border-b border-line px-3 py-2.5 font-semibold text-bright" title={asset?.name}>
         {asset?.name ?? 'Text'}
       </h2>
       {clip.text && <TextSection clip={clip} />}
@@ -215,62 +215,18 @@ function ClipInspector({ clip, visual }: { clip: Clip; visual: boolean }) {
   );
 }
 
-const SHAPES = [
-  ['1920x1080', 'Wide 16:9'],
-  ['1080x1920', 'Vertical 9:16'],
-  ['1080x1080', 'Square 1:1'],
-  ['1080x1350', 'Portrait 4:5'],
-];
-
-function ProjectInspector() {
-  const settings = useEditor((s) => s.project.settings);
-  const { commit } = editor();
-  return (
-    <Section title="Project">
-      <Row label="Shape">
-        <select
-          className="field"
-          value={`${settings.width}x${settings.height}`}
-          onChange={(e) => {
-            const [width, height] = e.target.value.split('x').map(Number);
-            commit((p) => ({ ...p, settings: { ...p.settings, width, height } }));
-          }}
-        >
-          {SHAPES.map(([value, name]) => (
-            <option key={value} value={value}>{name}</option>
-          ))}
-        </select>
-      </Row>
-      <Row label="Frame rate">
-        <select
-          className="field"
-          value={settings.fps}
-          onChange={(e) => {
-            const fps = +e.target.value;
-            commit((p) => ({ ...p, settings: { ...p.settings, fps } }));
-          }}
-        >
-          {[24, 25, 30, 50, 60].map((fps) => (
-            <option key={fps} value={fps}>{fps} fps</option>
-          ))}
-        </select>
-      </Row>
-    </Section>
-  );
-}
-
 export function Inspector() {
   const selection = useEditor((s) => s.selection);
   const project = useEditor((s) => s.project);
   const found = selection.length === 1 ? findClip(project, selection[0]) : null;
   return (
-    <aside aria-label="Properties" className="min-h-0 overflow-y-auto border-l border-line bg-panel">
+    <aside aria-label="Inspector" className="min-h-0 overflow-y-auto bg-panel">
       {found ? (
         <ClipInspector key={found.clip.id} clip={found.clip} visual={found.track.kind !== 'audio'} />
-      ) : selection.length > 1 ? (
-        <p className="p-3 text-dim">{selection.length} clips selected. Select one to edit it.</p>
       ) : (
-        <ProjectInspector />
+        <p className="p-4 text-center text-dim">
+          {selection.length ? `${selection.length} clips selected. Select one to edit it.` : 'Select a clip to edit it'}
+        </p>
       )}
     </aside>
   );
