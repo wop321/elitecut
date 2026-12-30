@@ -2,7 +2,7 @@ import { clipEnd, editPoints, frameDuration, projectDuration, quantize } from '.
 import type { Project, Us } from '../model/types';
 import { editor, useEditor } from '../state/store';
 import { AudioPlayback, MixGraph } from './audio';
-import { Compositor, type DrawItem } from './compositor';
+import { CanvasCompositor, type DrawItem } from './compositor';
 import { FrameCache, FrameStream, imageFrame, type Frame } from './frames';
 import { MediaPool } from './mediaPool';
 import { Monitor } from './monitor';
@@ -15,7 +15,7 @@ const WARM_UP: Us = 750_000;
 class Player {
   readonly pool = new MediaPool();
   readonly cache = new FrameCache(this.pool);
-  private compositor: Compositor | null = null;
+  private compositor: CanvasCompositor | null = null;
   private audioContext: AudioContext | null = null;
   private monitor: Monitor | null = null;
   private mix: MixGraph | null = null;
@@ -47,7 +47,7 @@ class Player {
     if (!this.compositor) {
       const canvas = document.createElement('canvas');
       canvas.className = 'block h-full w-full';
-      this.compositor = new Compositor(canvas, () => this.invalidate());
+      this.compositor = new CanvasCompositor(canvas, () => this.invalidate());
     }
     host.prepend(this.compositor.canvas as HTMLCanvasElement);
     this.invalidate();

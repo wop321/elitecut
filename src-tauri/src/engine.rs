@@ -5,8 +5,12 @@
 //! POST /load?key=   loads one: the length of its graph (8 bytes), the graph, then its weights
 //! POST /run?key=    runs one, see wire.rs. With &want=a,b only those results are sent back and
 //!                   the others stay here, to be used by id in a later run
+//!      /export/     see export.rs
 
-use crate::wire::{self, Head, Kind};
+use crate::{
+    export::Exporter,
+    wire::{self, Head, Kind},
+};
 use ort::{
     environment::Environment,
     session::{Session, SessionInputValue},
@@ -30,7 +34,7 @@ const KEPT: usize = 40;
 /// Memory is given back once nobody has used the engine for this long.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
-type Error = Box<dyn std::error::Error + Send + Sync>;
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Default)]
 struct Kept {
@@ -46,10 +50,11 @@ pub struct Engine {
     models: Mutex<HashMap<String, Arc<Mutex<Session>>>>,
     kept: Mutex<Kept>,
     used: Mutex<Option<Instant>>,
+    pub exporter: Exporter,
 }
 
 /// A run that failed must not stop later ones.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -86,6 +91,8 @@ impl Engine {
         let origin = request.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()).unwrap_or("").to_owned();
         let (status, body) = if !allowed(&origin) {
             (StatusCode::FORBIDDEN, vec![])
+        } else if let Some(path) = request.uri().path().strip_prefix("/export/") {
+            self.export(path, &request).unwrap_or_else(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string().into_bytes()))
         } else if let Some(runtime) = self.runtime.wait() {
             *lock(&self.used) = Some(Instant::now());
             self.route(runtime, &request)
@@ -98,6 +105,12 @@ impl Engine {
             reply = reply.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
         }
         reply.body(body).expect("plain headers")
+    }
+
+    fn export(&self, path: &str, request: &Request<Vec<u8>>) -> Result<(StatusCode, Vec<u8>), Error> {
+        let url = Url::parse(&request.uri().to_string())?;
+        let find = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+        self.exporter.route(path, &find, request.body())
     }
 
     fn route(&self, runtime: &Environment, request: &Request<Vec<u8>>) -> Result<(StatusCode, Vec<u8>), Error> {

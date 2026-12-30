@@ -2,9 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod export;
+mod gpu;
+mod mp4;
+mod video;
 mod wire;
 
-use std::{sync::Arc, thread};
+use std::{env, path::PathBuf, sync::Arc, thread};
 use tauri::Manager;
 
 fn main() {
@@ -24,7 +28,15 @@ fn main() {
             thread::spawn(move || responder.respond(engine.answer(request)));
         })
         .setup(move |app| {
-            engine.start(app.path().resource_dir()?.join("onnxruntime.dll"));
+            let path = app.path();
+            engine.start(path.resource_dir()?.join("onnxruntime.dll"));
+            // The window's own setting for where it keeps its files comes first.
+            let data = env::var_os("WEBVIEW2_USER_DATA_FOLDER").map_or(path.app_local_data_dir()?, PathBuf::from);
+            engine.exporter.start(export::Folders {
+                storage: data.join("EBWebView/Default/File System"),
+                temporary: path.app_cache_dir()?.join("export"),
+                downloads: path.download_dir()?,
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

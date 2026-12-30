@@ -2,6 +2,7 @@ import { InferenceSession, Tensor, env } from 'onnxruntime-web/wasm';
 import moduleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { loadModel, type OnProgress } from './download';
+import { ENGINE, hasEngine } from './engine';
 import { pack, planes, unpack, type WireTensor } from './wire';
 
 // Its helper threads load this file again, so it must not be bundled into a worker.
@@ -20,12 +21,6 @@ export interface Model {
 
 /** The engine no longer has a result that it kept, so it has to be worked out again. */
 export class Forgotten extends Error {}
-
-/** The Rust engine of the desktop app. Web browsers have none. */
-const ENGINE = import.meta.env.TAURI_ENV_PLATFORM ? 'http://engine.localhost/' : null;
-let found: Promise<boolean> | undefined;
-const hasEngine = () =>
-  (found ??= ENGINE ? fetch(ENGINE).then((r) => r.ok, () => false) : Promise.resolve(false));
 
 async function openLocal(key: string, graph: Uint8Array<ArrayBuffer>, weights?: Uint8Array<ArrayBuffer>) {
   const at = (path: string) => `${ENGINE}${path}?key=${encodeURIComponent(key)}`;

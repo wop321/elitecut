@@ -1,3 +1,4 @@
+import { ENGINE } from '../ai/engine';
 import { canEncodeAudio, canEncodeVideo } from 'mediabunny';
 import { useEffect, useState } from 'react';
 import { exportSize } from '../engine/export/exportProject';
@@ -30,6 +31,7 @@ function RenderSettings() {
   const [quality, setQuality] = useState<ExportQuality>('high');
   const [audio, setAudio] = useState(true);
   const [smart, setSmart] = useState(true);
+  const [native, setNative] = useState(true);
   const [marked, setMarked] = useState(false);
   const [name, setName] = useState<string | null>(null);
 
@@ -68,7 +70,7 @@ function RenderSettings() {
       filename: `${base}.${extension}`,
       summary: `${codec}, ${size.width}×${size.height}, ${fps} fps, ${clock(length / 1e6)}`,
       project,
-      settings: { resolution, range, format, quality, audio, smart },
+      settings: { resolution, range, format, quality, audio, smart, native },
     });
 
   return (
@@ -132,6 +134,14 @@ function RenderSettings() {
               >
                 <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} />
                 <span className="truncate">Copy without encoding</span>
+              </label>
+            </Row>
+          )}
+          {ENGINE && (format === 'avc' || format === 'hevc') && (
+            <Row label="Fast export">
+              <label className="flex min-w-0 items-center gap-2" title="Turn this off if a file does not look right.">
+                <input type="checkbox" checked={native} onChange={(e) => setNative(e.target.checked)} />
+                <span className="truncate">Use the Rust engine</span>
               </label>
             </Row>
           )}

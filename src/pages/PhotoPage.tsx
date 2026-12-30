@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Compositor } from '../engine/compositor';
+import { CanvasCompositor } from '../engine/compositor';
 import { imageFrame } from '../engine/frames';
 import { player } from '../engine/player';
 import { isNeutral, neutralGrade } from '../model/look';
@@ -27,14 +27,14 @@ const SAVE = 'h-5.5 rounded-xs border border-line bg-raised px-2.5 text-[11px] h
 
 function Photo({ asset, compare, tools }: { asset: Asset; compare: boolean; tools: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
-  const [compositor, setCompositor] = useState<Compositor | null>(null);
+  const [compositor, setCompositor] = useState<CanvasCompositor | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const canvas = document.createElement('canvas');
     canvas.className = 'absolute inset-0 h-full w-full object-contain';
     host.current!.append(canvas);
-    const c = new Compositor(canvas);
+    const c = new CanvasCompositor(canvas);
     setCompositor(c);
     return () => {
       redraw = () => {};

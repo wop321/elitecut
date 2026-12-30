@@ -28,7 +28,9 @@ npm run dev
 Use a current version of Chrome or Edge. `npm test` runs the unit tests and `npm run build` makes a production build. Serve it with the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, which let the AI models use several processor cores.
 
 ## Desktop app
-A Windows app with its own window, made with [Tauri](https://tauri.app). Smart Mask and Text to Speech run in a native Rust engine there, which is faster than in the browser. Everything else is the same code.
+A Windows app with its own window, made with [Tauri](https://tauri.app). Export, Smart Mask and Text to Speech run in a native Rust engine there, which is faster than in the browser. Everything else is the same code.
+
+The Rust export makes H.264 files with Windows' own video hardware support and saves them straight to Downloads. Where it cannot handle something, such as HDR clips, the app uses the browser's export instead. You can also turn it off on the Deliver page.
 
 You need [Rust](https://rustup.rs) and a C toolchain. With the Microsoft C++ build tools, use Rust's default setup. Without them, install Rust as `x86_64-pc-windows-gnu` and put [WinLibs](https://winlibs.com) on your `PATH`:
 ```
@@ -45,7 +47,8 @@ The first opens the app and reloads it as you edit; stop `npm run dev` first, as
 - `src/model`: timeline data and pure edit operations
 - `src/engine/renderGraph.ts`: decides what is visible at a given time, for both preview and export
 - `src/engine`: decoding (Mediabunny), the WebGL2 compositor, playback, audio and the export worker
-- `src/engine/export`: the export worker, including smart copying of H.264
+- `src/engine/gpu.ts`: the WebGL2 side of the compositor. `src/engine/shaders.ts` has its shaders, which `src-tauri/src/shaders.hlsl` repeats for Direct3D, so change both together
+- `src/engine/export`: the export worker, including smart copying of H.264. `recorder.ts` and `native.ts` send the same drawing steps to the Rust exporter
 - `src/ai`: speech, mask and voice models, which run in workers. `public/tinyasr` holds TinyASR's own WebAssembly build (Apache-2.0). `pronounce.ts` is ported from [misaki](https://github.com/hexgrad/misaki) and `spokenText.ts` from [KittenTTS](https://github.com/KittenML/KittenTTS) (both Apache-2.0)
-- `src-tauri`: the desktop app. `engine.rs` runs the models with ONNX Runtime, and `src/ai/model.ts` picks it over the browser when it is there
+- `src-tauri`: the desktop app. `engine.rs` runs the models with ONNX Runtime, and `src/ai/model.ts` picks it over the browser when it is there. `export.rs` draws and saves videos, with `gpu.rs` for Direct3D and `video.rs` for Media Foundation
 - `src/pages`, `src/ui`: the interface

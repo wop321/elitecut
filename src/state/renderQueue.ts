@@ -3,7 +3,7 @@ import { exportProject, type ExportOptions } from '../engine/export/exportProjec
 import { player } from '../engine/player';
 import type { Project } from '../model/types';
 
-type Settings = Omit<ExportOptions, 'signal' | 'onProgress'>;
+type Settings = Omit<ExportOptions, 'signal' | 'onProgress' | 'filename'>;
 
 export interface Job {
   id: string;
@@ -61,8 +61,9 @@ export async function runQueue() {
       let summary = '';
       update(id, { status: 'rendering', progress: 0, elapsed: 0, detail: '' });
       try {
-        const blob = await exportProject(player.pool, job.project, {
+        const { url, size } = await exportProject(player.pool, job.project, {
           ...job.settings,
+          filename: job.filename,
           signal: controller.signal,
           onProgress: (frame, total, copied) => {
             const seconds = (performance.now() - began) / 1000;
@@ -71,9 +72,7 @@ export async function runQueue() {
             update(id, { progress: frame / total, elapsed: seconds });
           },
         });
-        const url = URL.createObjectURL(blob);
-        update(id, { status: 'done', progress: 1, elapsed: (performance.now() - began) / 1000, url, detail: `${(blob.size / 1e6).toFixed(1)} MB, ${summary}` });
-        Object.assign(document.createElement('a'), { href: url, download: job.filename }).click();
+        update(id, { status: 'done', progress: 1, elapsed: (performance.now() - began) / 1000, url, detail: `${(size / 1e6).toFixed(1)} MB, ${summary}` });
       } catch (e) {
         if (controller.signal.aborted) update(id, { status: 'waiting', progress: 0 });
         else {

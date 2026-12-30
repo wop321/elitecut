@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { getVisuals, onVisuals } from '../engine/assetVisuals';
-import { Compositor } from '../engine/compositor';
+import { CanvasCompositor } from '../engine/compositor';
 import { imageFrame, type Frame } from '../engine/frames';
 import { player } from '../engine/player';
 import { clipEnd, findAsset, frameDuration } from '../model/ops';
@@ -20,13 +20,13 @@ export interface Picture {
   text?: TextStyle;
 }
 
-let shared: Compositor | null | undefined;
+let shared: CanvasCompositor | null | undefined;
 
 /** One small compositor draws every thumbnail, as browsers allow few GPU contexts. */
 function compositor() {
   if (shared === undefined) {
     try {
-      shared = new Compositor(new OffscreenCanvas(SHOT.width, SHOT.height));
+      shared = new CanvasCompositor(new OffscreenCanvas(SHOT.width, SHOT.height));
     } catch (e) {
       console.error('Thumbnails cannot be drawn', e);
       shared = null;
