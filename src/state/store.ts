@@ -1,0 +1,100 @@
+import { create } from 'zustand';
+import { createProject, findClip } from '../model/ops';
+import type { Project, Us } from '../model/types';
+
+const HISTORY_LIMIT = 200;
+
+export interface EditorState {
+  project: Project;
+  past: Project[];
+  future: Project[];
+  selection: string[];
+  playhead: Us;
+  playing: boolean;
+  /** Timeline zoom, in pixels per second. */
+  zoom: number;
+  snapping: boolean;
+  /** Assets whose files could not be found. */
+  missing: string[];
+  notice: string | null;
+  exportOpen: boolean;
+
+  /** Applies an edit as one undo step. */
+  commit(edit: (p: Project) => Project): void;
+  /** Applies an edit without an undo step; finish with `endGesture`. */
+  preview(project: Project): void;
+  /** Records everything since `before` as one undo step. */
+  endGesture(before: Project): void;
+  undo(): void;
+  redo(): void;
+  select(ids: string[]): void;
+  set(patch: Partial<EditorState>): void;
+}
+
+/** Drops selected ids that no longer exist. */
+const prune = (project: Project, ids: string[]) => ids.filter((id) => findClip(project, id));
+
+/** Undo and redo change the timeline only, never which media is imported. */
+const withAssets = (project: Project, current: Project): Project => ({
+  ...project,
+  assets: current.assets,
+});
+
+export const useEditor = create<EditorState>()((set) => ({
+  project: createProject(),
+  past: [],
+  future: [],
+  selection: [],
+  playhead: 0,
+  playing: false,
+  zoom: 60,
+  snapping: true,
+  missing: [],
+  notice: null,
+  exportOpen: false,
+
+  commit: (edit) =>
+    set((s) => {
+      const project = edit(s.project);
+      if (project === s.project) return s;
+      return {
+        project,
+        past: [...s.past, s.project].slice(-HISTORY_LIMIT),
+        future: [],
+        selection: prune(project, s.selection),
+      };
+    }),
+  preview: (project) => set({ project }),
+  endGesture: (before) =>
+    set((s) =>
+      s.project === before ? s : { past: [...s.past, before].slice(-HISTORY_LIMIT), future: [] },
+    ),
+  undo: () =>
+    set((s) => {
+      const last = s.past.at(-1);
+      if (!last) return s;
+      const project = withAssets(last, s.project);
+      return {
+        project,
+        past: s.past.slice(0, -1),
+        future: [s.project, ...s.future],
+        selection: prune(project, s.selection),
+      };
+    }),
+  redo: () =>
+    set((s) => {
+      const [next, ...future] = s.future;
+      if (!next) return s;
+      const project = withAssets(next, s.project);
+      return {
+        project,
+        past: [...s.past, s.project],
+        future,
+        selection: prune(project, s.selection),
+      };
+    }),
+  select: (selection) => set({ selection }),
+  set: (patch) => set(patch),
+}));
+
+export const editor = useEditor.getState;

@@ -1,0 +1,217 @@
+import { PEAKS_PER_SECOND, getVisuals } from '../engine/assetVisuals';
+import { transitionDuration } from '../engine/renderGraph';
+import { clipDuration, clipEnd, findAsset } from '../model/ops';
+import type { Clip, Project, Track, TrackKind, Us } from '../model/types';
+import { timecode } from './format';
+
+export const RULER_HEIGHT = 26;
+export const ROW_HEIGHT: Record<TrackKind, number> = { video: 58, audio: 46, text: 34 };
+
+const COLORS: Record<TrackKind, { fill: string; wave: string }> = {
+  video: { fill: '#36506e', wave: '#a9c6e6' },
+  audio: { fill: '#2f5f4b', wave: '#8fd3b2' },
+  text: { fill: '#6b4a72', wave: '' },
+};
+const FONT = '12px "Segoe UI", system-ui, sans-serif';
+
+export interface View {
+  width: number;
+  /** Scroll offset in pixels. */
+  scroll: number;
+  /** Pixels per second. */
+  zoom: number;
+}
+
+export const timeToX = (t: Us, v: View) => (t / 1e6) * v.zoom - v.scroll;
+export const xToTime = (x: number, v: View): Us => Math.round(((x + v.scroll) / v.zoom) * 1e6);
+
+export const tracksHeight = (tracks: readonly Track[]) =>
+  tracks.reduce((sum, t) => sum + ROW_HEIGHT[t.kind], 0);
+
+export function trackAt(tracks: readonly Track[], y: number): Track | null {
+  let top = 0;
+  for (const t of tracks) {
+    top += ROW_HEIGHT[t.kind];
+    if (y < top) return y >= 0 ? t : null;
+  }
+  return null;
+}
+
+/** Sizes a canvas for the screen's pixel density and returns a cleared context. */
+export function prepare(canvas: HTMLCanvasElement, width: number, height: number) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(width * dpr);
+  const h = Math.round(height * dpr);
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  return ctx;
+}
+
+function drawPlayhead(ctx: CanvasRenderingContext2D, x: number, height: number) {
+  ctx.fillStyle = '#f2c14e';
+  ctx.fillRect(Math.round(x) - 0.5, 0, 1.5, height);
+}
+
+const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+
+export function drawRuler(ctx: CanvasRenderingContext2D, v: View, playhead: Us, fps: number) {
+  const step = STEPS.find((s) => s * v.zoom >= 84) ?? 3600;
+  ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  for (let i = Math.floor(v.scroll / v.zoom / step); ; i++) {
+    const x = i * step * v.zoom - v.scroll;
+    if (x > v.width) break;
+    ctx.fillStyle = '#4b525a';
+    ctx.fillRect(Math.round(x), 14, 1, 12);
+    for (let k = 1; k < 5; k++) ctx.fillRect(Math.round(x + (k * step * v.zoom) / 5), 21, 1, 5);
+    ctx.fillStyle = '#9aa1a9';
+    ctx.fillText(timecode(i * step * 1e6, fps), x + 5, 12);
+  }
+  const x = timeToX(playhead, v);
+  ctx.fillStyle = '#f2c14e';
+  ctx.beginPath();
+  ctx.moveTo(x - 6, 12);
+  ctx.lineTo(x + 6, 12);
+  ctx.lineTo(x + 6, 18);
+  ctx.lineTo(x, 25);
+  ctx.lineTo(x - 6, 18);
+  ctx.fill();
+}
+
+function drawWave(
+  ctx: CanvasRenderingContext2D,
+  peaks: Float32Array,
+  clip: Clip,
+  v: View,
+  from: number,
+  to: number,
+  top: number,
+  height: number,
+) {
+  const origin = timeToX(clip.start, v);
+  const perPixel = PEAKS_PER_SECOND / v.zoom;
+  const offset = (clip.inPoint / 1e6) * PEAKS_PER_SECOND;
+  ctx.beginPath();
+  for (let x = Math.floor(from); x < to; x++) {
+    const a = Math.max(0, Math.floor(offset + (x - origin) * perPixel));
+    const b = Math.min(peaks.length, Math.max(a + 1, Math.floor(offset + (x + 1 - origin) * perPixel)));
+    let level = 0;
+    for (let i = a; i < b; i++) if (peaks[i] > level) level = peaks[i];
+    const h = Math.max(1, Math.min(1, level * clip.volume) * height);
+    ctx.rect(x, top + height - h, 1, h);
+  }
+  ctx.fill();
+}
+
+function drawClip(
+  ctx: CanvasRenderingContext2D,
+  p: Project,
+  track: Track,
+  clip: Clip,
+  v: View,
+  y: number,
+  selected: boolean,
+  missing: boolean,
+) {
+  const x = timeToX(clip.start, v);
+  const w = Math.max(2, (clipDuration(clip) / 1e6) * v.zoom - 1);
+  const h = ROW_HEIGHT[track.kind] - 5;
+  const from = Math.max(0, x);
+  const to = Math.min(v.width, x + w);
+  const asset = findAsset(p, clip.assetId);
+  const visuals = asset && getVisuals(asset.id);
+  const color = COLORS[track.kind];
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.clip();
+  ctx.fillStyle = missing ? '#6d3a33' : color.fill;
+  ctx.fillRect(from, y, to - from, h);
+
+  const labelHeight = track.kind === 'text' ? h : 17;
+  if (visuals?.thumbs.length) {
+    const top = y + labelHeight;
+    const th = h - labelHeight;
+    const tw = Math.max(12, th * visuals.thumbAspect);
+    for (let tx = x + Math.max(0, Math.floor((from - x) / tw)) * tw; tx < to; tx += tw) {
+      const source = (clip.inPoint / 1e6 + (tx + tw / 2 - x) / v.zoom) / visuals.thumbInterval;
+      const index = Math.max(0, Math.min(visuals.thumbs.length - 1, Math.floor(source)));
+      ctx.drawImage(visuals.thumbs[index], tx, top, tw, th);
+    }
+  }
+  if (visuals?.peaks) {
+    const wave = track.kind === 'audio' ? h - labelHeight - 2 : 12;
+    ctx.fillStyle = color.wave;
+    ctx.globalAlpha = track.muted ? 0.25 : 0.85;
+    drawWave(ctx, visuals.peaks, clip, v, from, to, y + h - wave, wave);
+    ctx.globalAlpha = 1;
+  }
+
+  const fade = (transitionDuration(clip) / 1e6) * v.zoom;
+  if (fade) {
+    ctx.fillStyle = 'rgba(242,193,78,.45)';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + fade, y);
+    ctx.lineTo(x, y + h);
+    ctx.fill();
+  }
+
+  if (w > 24) {
+    ctx.fillStyle = '#fff';
+    ctx.font = FONT;
+    ctx.textBaseline = 'middle';
+    const name = clip.text ? clip.text.content.replaceAll('\n', ' ') : (asset?.name ?? '');
+    ctx.fillText(name, Math.max(x, 0) + 7, y + labelHeight / 2 + 0.5);
+  }
+  if (selected) {
+    ctx.strokeStyle = '#f2c14e';
+    ctx.lineWidth = 4; // half is clipped away
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export interface TracksScene {
+  project: Project;
+  selection: string[];
+  missing: string[];
+  playhead: Us;
+  /** Time of an active snap, shown as a guide. */
+  guide: Us | null;
+  drop: { trackId: string | null; time: Us } | null;
+}
+
+export function drawTracks(ctx: CanvasRenderingContext2D, v: View, scene: TracksScene) {
+  const { project, playhead, guide, drop } = scene;
+  const selection = new Set(scene.selection);
+  let y = 0;
+  for (const track of project.tracks) {
+    const h = ROW_HEIGHT[track.kind];
+    ctx.fillStyle = drop?.trackId === track.id ? '#23282d' : '#181b1e';
+    ctx.fillRect(0, y, v.width, h - 1);
+    if (track.hidden) ctx.globalAlpha = 0.4;
+    for (const clip of track.clips) {
+      if (timeToX(clipEnd(clip), v) < 0 || timeToX(clip.start, v) > v.width) continue;
+      const missing = !!clip.assetId && scene.missing.includes(clip.assetId);
+      drawClip(ctx, project, track, clip, v, y + 2, selection.has(clip.id), missing);
+    }
+    ctx.globalAlpha = 1;
+    y += h;
+  }
+  if (guide !== null) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(Math.round(timeToX(guide, v)), 0, 1, y);
+  }
+  if (drop) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(Math.round(timeToX(drop.time, v)), 0, 2, y);
+  }
+  drawPlayhead(ctx, timeToX(playhead, v), y);
+}
