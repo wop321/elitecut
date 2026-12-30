@@ -1,4 +1,5 @@
 import type { Project, Us } from '../../model/types';
+import type { OwnFont } from '../fonts';
 import type { MaskTrack } from '../masks';
 
 export type VideoFormat = 'avc' | 'hevc' | 'av1' | 'vp9';
@@ -9,6 +10,7 @@ export interface ExportRequest {
   project: Project;
   files: [assetId: string, file: File][];
   masks: [maskId: string, track: MaskTrack][];
+  fonts: OwnFont[];
   width: number;
   height: number;
   range: { start: Us; end: Us };

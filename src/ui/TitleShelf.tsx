@@ -4,6 +4,7 @@ import { pictureText, type TextMoment } from '../engine/text';
 import { defaultText, updateClips } from '../model/ops';
 import { TEXT_PRESETS, restyle, type TextPreset } from '../model/textPresets';
 import type { TextStyle } from '../model/types';
+import { ownFonts } from '../state/fonts';
 import { deletePreset, ownPresets } from '../state/textPresets';
 import { editor, useEditor } from '../state/store';
 import { SHOT, paint } from './ColorThumbs';
@@ -16,6 +17,7 @@ const LENGTH = 3.2;
 function Tile({ preset, apply, onDelete }: { preset: TextPreset; apply: boolean; onDelete?(): void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [playing, setPlaying] = useState(false);
+  const fonts = ownFonts((s) => s.fonts);
   useEffect(() => {
     const ctx = canvas.current!.getContext('2d')!;
     const text: TextStyle = { ...defaultText(), ...preset.style };
@@ -36,7 +38,7 @@ function Tile({ preset, apply, onDelete }: { preset: TextPreset; apply: boolean;
       id = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(id);
-  }, [preset, playing]);
+  }, [preset, playing, fonts]);
 
   const use = () => {
     if (!apply) return addTitle(preset.style, preset.at);

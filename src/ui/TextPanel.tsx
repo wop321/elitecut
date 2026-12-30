@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { closestWeight, fontCss } from '../engine/fonts';
 import { player } from '../engine/player';
 import { clipEnd, updateClips } from '../model/ops';
 import {
@@ -7,8 +8,10 @@ import {
 } from '../model/text';
 import { TEXT_PRESETS, restyle } from '../model/textPresets';
 import type { AnimateType, Clip, FinishType, Knobs, LiveType, MotionTiming, Project, TextMotion, TextScope, TextSpan, TextStyle } from '../model/types';
+import { addFonts, ownFonts, removeFont } from '../state/fonts';
 import { ownPresets, savePreset } from '../state/textPresets';
 import { editor, useEditor } from '../state/store';
+import { Icon } from './Icon';
 import { NumberBox, Row, Section, Slider, useGesture } from './fields';
 
 type EditText = (fn: (t: TextStyle) => TextStyle) => (p: Project) => Project;
@@ -108,7 +111,10 @@ let installed: string[] = [];
 
 function FontSelect({ value, onChange }: { value: string; onChange(font: string): void }) {
   const [more, setMore] = useState(installed);
-  const known = FONTS.some(([css]) => css === value) || more.some((f) => `"${f}"` === value);
+  const own = [...new Set(ownFonts((s) => s.fonts).map((f) => f.family))];
+  const mine = own.find((f) => fontCss(f) === value);
+  const picker = useRef<HTMLInputElement>(null);
+  const known = mine || FONTS.some(([css]) => css === value) || more.some((f) => `"${f}"` === value);
   const load = async () => {
     try {
       const fonts = await (window as LocalFonts).queryLocalFonts!();
@@ -120,22 +126,51 @@ function FontSelect({ value, onChange }: { value: string; onChange(font: string)
     if (!installed.length) editor().set({ notice: 'The fonts on this computer could not be listed.' });
   };
   return (
-    <select
-      className="field"
+    <span className="flex items-center gap-1">
+      <select
+      className="field min-w-0 flex-1"
       aria-label="Font"
       value={value}
       style={{ fontFamily: value }}
       onChange={(e) => (e.target.value === '…' ? void load() : onChange(e.target.value))}
     >
       {!known && <option value={value}>{value.split(',')[0].replaceAll('"', '')}</option>}
+      {own.length > 0 && (
+        <optgroup label="My fonts">
+          {own.map((f) => <option key={f} value={fontCss(f)} style={{ fontFamily: fontCss(f) }}>{f}</option>)}
+        </optgroup>
+      )}
       {FONTS.map(([css, name]) => <option key={css} value={css} style={{ fontFamily: css }}>{name}</option>)}
       {more.length > 0 && (
         <optgroup label="On this computer">
-          {more.map((f) => <option key={f} value={`"${f}"`} style={{ fontFamily: f }}>{f}</option>)}
+          {more.filter((f) => !own.includes(f)).map((f) => <option key={f} value={`"${f}"`} style={{ fontFamily: f }}>{f}</option>)}
         </optgroup>
       )}
       {!more.length && 'queryLocalFonts' in window && <option value="…">Fonts on this computer…</option>}
     </select>
+    {mine && (
+      <button className="mini shrink-0" title={`Remove ${mine} from my fonts`} aria-label={`Remove ${mine} from my fonts`} onClick={() => void removeFont(mine)}>
+        <Icon name="trash" size={14} />
+      </button>
+    )}
+    <button className="mini shrink-0" title="Add your own fonts (TTF, OTF, WOFF)" aria-label="Add your own fonts" onClick={() => picker.current!.click()}>
+      <Icon name="plus" size={14} />
+    </button>
+    <input
+      ref={picker}
+      type="file"
+      aria-label="Font files"
+      hidden
+      multiple
+      accept=".ttf,.otf,.woff,.woff2"
+      onChange={async (e) => {
+        const files = [...e.target.files!];
+        e.target.value = '';
+        const [first] = await addFonts(files);
+        if (first) onChange(fontCss(first));
+      }}
+    />
+    </span>
   );
 }
 
@@ -148,8 +183,15 @@ function TextTab({ clip }: { clip: Clip }) {
   const own: Partial<TextSpan> = (part && text.spans?.findLast((s) => s.from <= from && from < s.to)) || {};
   const change = (all: Partial<TextStyle>, some: Partial<TextSpan>) =>
     edit((t) => (part ? { ...t, spans: styleSpan(t.spans, from, to, some) } : { ...t, ...all }));
-  const both = <K extends 'font' | 'weight' | 'color' | 'italic'>(key: K, value: TextStyle[K]) =>
+  const both = <K extends 'weight' | 'color' | 'italic'>(key: K, value: TextStyle[K]) =>
     change({ [key]: value }, { [key]: value === text[key] ? undefined : value });
+
+  const setFont = (font: string) => {
+    const { fonts } = ownFonts.getState();
+    const now = own.weight ?? text.weight;
+    const weight = closestWeight(fonts, fonts.find((f) => fontCss(f.family) === font)?.family ?? '', now);
+    editor().commit(change({ font, weight }, { font: font === text.font ? undefined : font, weight: weight === text.weight ? undefined : weight }));
+  };
 
   return (
     <>
@@ -187,7 +229,7 @@ function TextTab({ clip }: { clip: Clip }) {
           )}
         </div>
         <Row label="Font">
-          <FontSelect value={own.font ?? text.font} onChange={(font) => editor().commit(both('font', font))} />
+          <FontSelect value={own.font ?? text.font} onChange={setFont} />
         </Row>
         {part ? (
           <Slider label="Size (times)" value={own.size ?? 1} min={0.3} max={3} step={0.05} reset={1} onEdit={(v) => change({}, { size: Math.abs(v - 1) < 0.001 ? undefined : v })} />

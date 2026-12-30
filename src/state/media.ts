@@ -1,9 +1,11 @@
 import { buildVisuals, dropVisuals } from '../engine/assetVisuals';
 import { MediaPool } from '../engine/mediaPool';
+import { isFontFile } from '../engine/fonts';
 import { player } from '../engine/player';
 import { createProject, newId, projectDuration, removeAsset } from '../model/ops';
 import type { Asset } from '../model/types';
 import { cleanMedia, deleteMedia, loadMasks, loadMedia, loadProject, saveMedia, saveProject } from '../persist/storage';
+import { addFonts, startFonts } from './fonts';
 import { editor, useEditor } from './store';
 
 const notify = (notice: string) => editor().set({ notice });
@@ -50,7 +52,10 @@ async function probe(id: string, file: File): Promise<Asset> {
 
 export async function importFiles(files: Iterable<File>): Promise<Asset[]> {
   const imported: Asset[] = [];
-  for (const file of files) {
+  const all = [...files];
+  const fonts = all.filter(isFontFile);
+  if (fonts.length) await addFonts(fonts);
+  for (const file of all.filter((f) => !isFontFile(f))) {
     try {
       const { project, missing } = editor();
       const lost = project.assets.find(
@@ -116,6 +121,10 @@ export function newProject() {
 
 /** Loads the saved project, then keeps it saved. */
 export async function startPersistence() {
+  await startFonts().catch((e) => {
+    console.error('Could not load the saved fonts', e);
+    notify('Your saved fonts could not be loaded.');
+  });
   try {
     const project = await loadProject();
     if (project) {

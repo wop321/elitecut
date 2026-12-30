@@ -13,7 +13,7 @@ A fast video editor that runs in the browser. Media never leaves your machine: d
 
 ## Titles
 The Titles panel has over 60 animated presets, which play while you point at them. Click one to add it, or restyle titles you have selected. In the Inspector:
-- **Text:** font, size and spacing. Select some words to give only those their own look
+- **Text:** font, size and spacing. The plus beside the font adds your own font files (TTF, OTF, WOFF), which are saved for all projects. Select some words to give only those their own look
 - **Animate:** 23 ways for letters, words or lines to come in and go out, such as slide, typewriter, draw on, box reveal and shatter, and 13 live motions, such as drip, scribble and 3D tilt. All of them can be combined
 - **Style:** gradient, outline, shadow, light sweep, bevel and glow, with looks such as Gold and Chrome
 - **Tools:** your own presets, counters, and word times to follow a voice. Captions made from speech already have their word times

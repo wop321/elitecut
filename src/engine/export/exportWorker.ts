@@ -15,6 +15,7 @@ import {
 } from 'mediabunny';
 import { frameTime } from '../../model/ops';
 import { CanvasCompositor, type DrawItem } from '../compositor';
+import { useFont } from '../fonts';
 import { FrameStream, imageFrame } from '../frames';
 import { masks } from '../masks';
 import { MediaPool } from '../mediaPool';
@@ -189,6 +190,7 @@ async function start(req: ExportRequest) {
   const pool = new MediaPool();
   for (const [id, file] of req.files) pool.add(id, file);
   for (const [id, track] of req.masks) masks.set(id, track);
+  await Promise.all(req.fonts.map(useFont));
 
   const hardware = await canEncodeVideo(format, {
     width,
